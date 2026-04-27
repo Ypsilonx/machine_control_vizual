@@ -14,7 +14,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from backend.core.models import MachineStatus
 
@@ -45,6 +45,13 @@ class ResetFaultBody(BaseModel):
     """Tělo požadavku pro reset FAULT stavu."""
 
     note: str = "Reset operátorem"
+
+
+class UpdatePositionBody(BaseModel):
+    """Tělo požadavku pro aktualizaci pozice stroje na mapě."""
+
+    pos_x: float = Field(..., ge=0.0, le=100.0, description="Horizontální pozice v % (0–100)")
+    pos_y: float = Field(..., ge=0.0, le=100.0, description="Vertikální pozice v % (0–100)")
 
 
 # =============================================================================
@@ -181,4 +188,50 @@ async def reset_fault(
         raise HTTPException(
             status_code=500,
             detail="Nepodařilo se resetovat stav stroje. Zkuste to prosím znovu.",
+        )
+
+
+@router.patch(
+    "/machines/{machine_id}/position",
+    summary="Aktualizace pozice stroje na mapě haly",
+)
+async def update_machine_position(
+    machine_id: str,
+    body: UpdatePositionBody,
+    request: Request,
+) -> dict:
+    """
+    Uloží pozici stroje na mapě haly (v procentech plochy mapy).
+
+    Volá se po každém drag & drop přesunu stroje ve frontendu.
+    Pozice je persistentní — uchována v databázi.
+
+    Args:
+        machine_id: ID stroje.
+        body: Nová pozice { pos_x: 0–100, pos_y: 0–100 }.
+
+    Returns:
+        JSON s potvrzením.
+
+    Raises:
+        HTTPException 404: Stroj s daným ID neexistuje.
+    """
+    try:
+        updated = await request.app.state.machine_repo.update_position(
+            machine_id, body.pos_x, body.pos_y
+        )
+        if not updated:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Stroj '{machine_id}' nenalezen.",
+            )
+        return _ok({"message": "Pozice uložena.", "pos_x": body.pos_x, "pos_y": body.pos_y})
+
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Chyba při ukládání pozice stroje '%s'.", machine_id)
+        raise HTTPException(
+            status_code=500,
+            detail="Nepodařilo se uložit pozici stroje. Zkuste to prosím znovu.",
         )

@@ -113,11 +113,17 @@ def _make_lifespan(
         for machine_id, display_name in simulator.get_machine_display_names().items():
             await machine_repo.ensure_registered(machine_id, display_name)
 
+        # Sada čekajících tasků — sledujeme je pro čisté ukončení bez race condition
+        pending_tasks: set[asyncio.Task] = set()
+
         # Callback: simulátor → DB + WebSocket (asyncio.create_task = non-blocking)
         def on_status(payload: MQTTStatusPayload) -> None:
-            asyncio.create_task(
+            task = asyncio.create_task(
                 _handle_status_update(payload, state_repo, ws_manager)
             )
+            pending_tasks.add(task)
+            # Automatické odebrání po dokončení — set se neplní donekonečna
+            task.add_done_callback(pending_tasks.discard)
 
         simulator.set_status_callback(on_status)
 
@@ -135,6 +141,12 @@ def _make_lifespan(
         # Cleanup při ukončení
         logger.info("=== MachineViz ukončuje ===")
         await simulator.stop()
+
+        # Počkáme na dokončení všech čekajících tasků zpracování stavů
+        # PŘED zavřením DB — jinak race condition "Cannot operate on a closed database"
+        if pending_tasks:
+            await asyncio.gather(*pending_tasks, return_exceptions=True)
+
         await conn.close()
         logger.info("=== MachineViz ukončen ===")
 

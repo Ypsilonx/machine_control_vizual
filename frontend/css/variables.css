@@ -1,0 +1,85 @@
+/* =============================================================================
+   Design systém MachineViz — CSS Custom Properties
+   Všechny hodnoty barev, spacing a efektů jsou zde.
+   Nikdy nepoužívej hardcoded hodnoty v komponentách.
+   ============================================================================= */
+
+:root {
+    /* -------------------------------------------------------------------------
+       Stavy strojů — barvy a glow efekty
+       ------------------------------------------------------------------------- */
+    --state-running:     #00e676;
+    --state-stopped:     #90a4ae;
+    --state-fault:       #ff1744;
+    --state-maintenance: #ffab00;
+    --state-offline:     #455a64;
+
+    --glow-running:      0 0 10px #00e676aa, 0 0 22px #00e67640;
+    --glow-fault:        0 0 10px #ff1744aa, 0 0 22px #ff174440;
+    --glow-maintenance:  0 0 10px #ffab00aa, 0 0 22px #ffab0040;
+    --glow-stopped:      0 0 6px  #90a4ae55;
+    --glow-offline:      none;
+
+    /* -------------------------------------------------------------------------
+       Pozadí — vrstvená hierarchie tmavých ploch
+       ------------------------------------------------------------------------- */
+    --bg-primary:        #0d1117;
+    --bg-surface:        #161b22;
+    --bg-elevated:       #21262d;
+    --bg-zone-linkaA:    #0d1f12;
+    --bg-zone-linkaB:    #0d1820;
+    --bg-zone-hala3:     #1a1208;
+    --bg-zone-sklad:     #180d1f;
+    --bg-zone-linkaA-border: #00e67620;
+    --bg-zone-linkaB-border: #1e88e520;
+    --bg-zone-hala3-border:  #ffab0020;
+    --bg-zone-sklad-border:  #ce93d820;
+
+    /* -------------------------------------------------------------------------
+       Text
+       ------------------------------------------------------------------------- */
+    --text-primary:      #e6edf3;
+    --text-muted:        #8b949e;
+    --text-subtle:       #484f58;
+
+    /* -------------------------------------------------------------------------
+       Ohraničení a oddělovače
+       ------------------------------------------------------------------------- */
+    --border:            #30363d;
+    --border-subtle:     #21262d;
+
+    /* -------------------------------------------------------------------------
+       Spacing
+       ------------------------------------------------------------------------- */
+    --spacing-xs:   4px;
+    --spacing-sm:   8px;
+    --spacing-md:   16px;
+    --spacing-lg:   24px;
+    --spacing-xl:   32px;
+
+    /* -------------------------------------------------------------------------
+       Zaoblení rohů
+       ------------------------------------------------------------------------- */
+    --radius-sm:    6px;
+    --radius-md:    10px;
+    --radius-lg:    16px;
+
+    /* -------------------------------------------------------------------------
+       Přechody — konzistentní animace
+       ------------------------------------------------------------------------- */
+    --transition-state:  background-color 0.4s ease, box-shadow 0.4s ease, border-color 0.4s ease;
+    --transition-fast:   0.15s ease;
+    --transition-normal: 0.25s ease;
+
+    /* -------------------------------------------------------------------------
+       Strojová karta — rozměry
+       ------------------------------------------------------------------------- */
+    --card-width:   160px;
+    --card-height:  90px;
+    --led-size:     12px;
+
+    /* -------------------------------------------------------------------------
+       Header výška
+       ------------------------------------------------------------------------- */
+    --header-height: 56px;
+}

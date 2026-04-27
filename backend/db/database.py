@@ -27,9 +27,17 @@ _CREATE_MACHINES = """
 CREATE TABLE IF NOT EXISTS machines (
     id           TEXT PRIMARY KEY,
     display_name TEXT NOT NULL,
-    created_at   TEXT NOT NULL
+    created_at   TEXT NOT NULL,
+    pos_x        REAL,
+    pos_y        REAL
 );
 """
+
+# Migrace pro existující DB — přidá sloupce pokud ještě neexistují
+_MIGRATE_MACHINES_POS = [
+    "ALTER TABLE machines ADD COLUMN pos_x REAL;",
+    "ALTER TABLE machines ADD COLUMN pos_y REAL;",
+]
 
 _CREATE_MACHINE_CURRENT = """
 CREATE TABLE IF NOT EXISTS machine_current (
@@ -79,6 +87,15 @@ async def create_tables(conn: aiosqlite.Connection) -> None:
     await conn.execute(_CREATE_MACHINE_STATES)
     for idx_sql in _CREATE_INDEXES:
         await conn.execute(idx_sql)
+
+    # Migrace: přidej sloupce pozice pokud chybí (ALTER TABLE ignoruje pokud existují)
+    for migration_sql in _MIGRATE_MACHINES_POS:
+        try:
+            await conn.execute(migration_sql)
+        except Exception:
+            # Sloupec již existuje — ignorujeme
+            pass
+
     await conn.commit()
     logger.info("Databázové schéma inicializováno.")
 

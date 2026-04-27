@@ -82,6 +82,8 @@ class MachineRepository:
                 SELECT
                     m.id,
                     m.display_name,
+                    m.pos_x,
+                    m.pos_y,
                     mc.state,
                     mc.program_name,
                     mc.note,
@@ -95,6 +97,35 @@ class MachineRepository:
                 return [dict(row) for row in rows]
         except Exception as e:
             logger.error("Chyba při načítání seznamu strojů: %s", e)
+            raise
+
+    async def update_position(self, machine_id: str, pos_x: float, pos_y: float) -> bool:
+        """
+        Uloží pozici stroje na mapě haly.
+
+        Pozice je vyjádřena v procentech šířky/výšky mapového plátna (0–100).
+
+        Args:
+            machine_id: ID stroje.
+            pos_x: Horizontální pozice v procentech (0 = levý kraj, 100 = pravý).
+            pos_y: Vertikální pozice v procentech (0 = horní край, 100 = dolní).
+
+        Returns:
+            True pokud byl stroj nalezen a aktualizován, False pokud neexistuje.
+
+        Raises:
+            aiosqlite.Error: Pokud selže databázová operace.
+        """
+        try:
+            async with self._conn.execute(
+                "UPDATE machines SET pos_x = ?, pos_y = ? WHERE id = ?",
+                (pos_x, pos_y, machine_id),
+            ) as cursor:
+                updated = cursor.rowcount
+            await self._conn.commit()
+            return updated > 0
+        except Exception as e:
+            logger.error("Chyba při ukládání pozice stroje '%s': %s", machine_id, e)
             raise
 
     async def get_by_id(self, machine_id: str) -> Optional[dict]:

@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MachineViz — Monitorování haly</title>
+
+    <link rel="stylesheet" href="/css/variables.css">
+    <link rel="stylesheet" href="/css/layout.css">
+    <link rel="stylesheet" href="/css/components.css">
+</head>
+<body>
+
+    <!-- =====================================================================
+         Header — logo + statistiky stavů
+         ===================================================================== -->
+    <header class="header" role="banner">
+        <div class="header__logo">Machine<span>Viz</span></div>
+
+        <nav class="header__stats" aria-label="Přehled stavů strojů">
+            <div class="stat-badge stat-badge--running" title="Vyrábí">
+                <div class="stat-badge__dot" aria-hidden="true"></div>
+                <span>Vyrábí</span>
+                <strong class="stat-badge__count" id="stat-running">–</strong>
+            </div>
+            <div class="stat-badge stat-badge--fault" title="Porucha">
+                <div class="stat-badge__dot" aria-hidden="true"></div>
+                <span>Porucha</span>
+                <strong class="stat-badge__count" id="stat-fault">–</strong>
+            </div>
+            <div class="stat-badge stat-badge--maintenance" title="Údržba">
+                <div class="stat-badge__dot" aria-hidden="true"></div>
+                <span>Údržba</span>
+                <strong class="stat-badge__count" id="stat-maintenance">–</strong>
+            </div>
+            <div class="stat-badge stat-badge--stopped" title="Zastaven">
+                <div class="stat-badge__dot" aria-hidden="true"></div>
+                <span>Zastaven</span>
+                <strong class="stat-badge__count" id="stat-stopped">–</strong>
+            </div>
+            <div class="stat-badge stat-badge--offline" title="Offline">
+                <div class="stat-badge__dot" aria-hidden="true"></div>
+                <span>Offline</span>
+                <strong class="stat-badge__count" id="stat-offline">–</strong>
+            </div>
+        </nav>
+    </header>
+
+    <!-- =====================================================================
+         Connection banner — zobrazí se při výpadku WebSocket
+         ===================================================================== -->
+    <div
+        id="connection-banner"
+        class="connection-banner"
+        role="alert"
+        aria-live="assertive"
+    >
+        ⚠ Připojování k serveru… Čekejte prosím.
+    </div>
+
+    <!-- =====================================================================
+         Mapa haly — zóny + karty strojů (generovány JS)
+         ===================================================================== -->
+    <main class="map-wrapper" role="main">
+        <div class="hall-map" id="hall-map" aria-label="Plán haly se stroji">
+
+            <!-- Zóny — vizuální oblasti haly -->
+            <div class="zone zone--linkaA" aria-label="Linka A">
+                <span class="zone__label">Linka A</span>
+            </div>
+            <div class="zone zone--linkaB" aria-label="Linka B">
+                <span class="zone__label">Linka B</span>
+            </div>
+            <div class="zone zone--hala3" aria-label="Hala 3">
+                <span class="zone__label">Hala 3</span>
+            </div>
+            <div class="zone zone--sklad" aria-label="Sklad">
+                <span class="zone__label">Sklad</span>
+            </div>
+
+            <!-- Karty strojů jsou vkládány dynamicky přes dashboard.js -->
+
+        </div>
+    </main>
+
+    <!-- =====================================================================
+         Modal — reset FAULT stavu
+         ===================================================================== -->
+    <div
+        id="modal-overlay"
+        class="modal-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-title"
+        aria-describedby="modal-body"
+    >
+        <div class="modal">
+            <h2 class="modal__title" id="modal-title">Porucha stroje</h2>
+            <p class="modal__body" id="modal-body"></p>
+            <div class="modal__actions">
+                <button id="modal-cancel" class="btn btn--secondary">Zrušit</button>
+                <button id="modal-confirm" class="btn btn--danger">Resetovat stroj</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         Inicializace aplikace
+         ===================================================================== -->
+    <script type="module">
+        import { init } from '/js/dashboard.js';
+        init().catch(err => console.error('[main] Inicializace dashboardu selhala:', err));
+    </script>
+
+</body>
+</html>
