@@ -83,11 +83,23 @@ class WebSocketManager:
             "type": "status_update",
             "data": {
                 "machine_id": payload.machine_id,
-                "status": payload.status.value,
-                "program_name": payload.program_name,
+                "station_status": payload.station_status.value,
                 "note": payload.note,
                 "state_since": payload.state_since.isoformat(),
                 "timestamp": payload.timestamp.isoformat(),
+                "channels": [
+                    {
+                        "channel_id": ch.channel_id,
+                        "status": ch.status.value,
+                        "dut_name": ch.dut_name,
+                        "project_number": ch.project_number,
+                        "cycle_count": ch.cycle_count,
+                        "cycle_target": ch.cycle_target,
+                        "progress_pct": ch.progress_pct,
+                        "eta_seconds": ch.eta_seconds,
+                    }
+                    for ch in payload.channels
+                ],
             },
         }
 
@@ -140,11 +152,23 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 "type": "status_update",
                 "data": {
                     "machine_id": payload.machine_id,
-                    "status": payload.status.value,
-                    "program_name": payload.program_name,
+                    "station_status": payload.station_status.value,
                     "note": payload.note,
                     "state_since": payload.state_since.isoformat(),
                     "timestamp": payload.timestamp.isoformat(),
+                    "channels": [
+                        {
+                            "channel_id": ch.channel_id,
+                            "status": ch.status.value,
+                            "dut_name": ch.dut_name,
+                            "project_number": ch.project_number,
+                            "cycle_count": ch.cycle_count,
+                            "cycle_target": ch.cycle_target,
+                            "progress_pct": ch.progress_pct,
+                            "eta_seconds": ch.eta_seconds,
+                        }
+                        for ch in payload.channels
+                    ],
                 },
             })
 

@@ -1,5 +1,5 @@
 """
-Integrační testy pro REST API endpointy strojů.
+Integrační testy pro REST API endpointy testovacích stanic.
 
 Testují kompletní cestu: HTTP požadavek → router → repository → SQLite.
 Simulátor je inicializován s in-memory DB a dlouhým tick intervalem.
@@ -11,7 +11,7 @@ Simulátor je inicializován s in-memory DB a dlouhým tick intervalem.
 
 from fastapi.testclient import TestClient
 
-from backend.core.models import MachineStatus
+from backend.core.models import StationStatus
 
 # =============================================================================
 # TESTY — GET /api/machines
@@ -25,7 +25,7 @@ def test_get_machines_returns_200(client: TestClient):
 
 
 def test_get_machines_returns_data_list(client: TestClient):
-    """GET /api/machines musí vrátit neprázdný seznam strojů."""
+    """GET /api/machines musí vrátit neprázdný seznam stanic."""
     response = client.get("/api/machines")
     body = response.json()
     assert "data" in body
@@ -36,22 +36,40 @@ def test_get_machines_returns_data_list(client: TestClient):
 
 
 def test_get_machines_each_has_required_fields(client: TestClient):
-    """Každý stroj ve výsledku musí mít povinná pole."""
+    """Každá stanice ve výsledku musí mít povinná pole."""
     response = client.get("/api/machines")
     machines = response.json()["data"]
     required_fields = {"id", "display_name", "state"}
     for machine in machines:
         for field in required_fields:
-            assert field in machine, f"Chybí pole '{field}' u stroje {machine.get('id')}"
+            assert field in machine, f"Chybí pole '{field}' u stanice {machine.get('id')}"
 
 
 def test_get_machines_state_values_are_valid(client: TestClient):
-    """Všechny stavy strojů musí být platné hodnoty MachineStatus."""
+    """Všechny stavy stanic musí být platné hodnoty StationStatus."""
     response = client.get("/api/machines")
-    valid_states = {s.value for s in MachineStatus}
+    valid_states = {s.value for s in StationStatus}
     for machine in response.json()["data"]:
         state = machine.get("state")
-        assert state in valid_states, f"Neplatný stav '{state}' u stroje {machine['id']}"
+        assert state in valid_states, f"Neplatný stav '{state}' u stanice {machine['id']}"
+
+
+def test_get_machines_each_has_channels_list(client: TestClient):
+    """Každá stanice musí obsahovat seznam testovacích kanálů."""
+    response = client.get("/api/machines")
+    machines = response.json()["data"]
+    for machine in machines:
+        assert "channels" in machine, f"Chybí 'channels' u stanice {machine.get('id')}"
+        assert isinstance(machine["channels"], list)
+
+
+def test_get_machines_channels_have_valid_fields(client: TestClient):
+    """Kanály stanic musí mít povinná pole channel_id a status."""
+    response = client.get("/api/machines")
+    for machine in response.json()["data"]:
+        for ch in machine.get("channels", []):
+            assert "channel_id" in ch, f"Chybí channel_id v kanálu stanice {machine['id']}"
+            assert "status" in ch, f"Chybí status v kanálu stanice {machine['id']}"
 
 
 # =============================================================================
@@ -60,7 +78,7 @@ def test_get_machines_state_values_are_valid(client: TestClient):
 
 
 def test_get_history_returns_200_for_existing_machine(client: TestClient):
-    """GET /api/machines/{id}/history musí vrátit 200 pro existující stroj."""
+    """GET /api/machines/{id}/history musí vrátit 200 pro existující stanici."""
     machines = client.get("/api/machines").json()["data"]
     machine_id = machines[0]["id"]
 
@@ -94,58 +112,73 @@ def test_get_history_404_does_not_leak_internal_error(client: TestClient):
 
 
 # =============================================================================
-# TESTY — POST /api/machines/{id}/reset-fault
+# TESTY — PATCH /api/machines/{id}/position
 # =============================================================================
 
 
-def _get_fault_machine_id(client: TestClient):
-    """Helper: najde první stroj ve stavu FAULT."""
-    machines = client.get("/api/machines").json()["data"]
-    for m in machines:
-        if m.get("state") == MachineStatus.FAULT.value:
-            return m["id"]
-    return None
-
-
-def _get_running_machine_id(client: TestClient):
-    """Helper: najde první stroj ve stavu RUNNING."""
-    machines = client.get("/api/machines").json()["data"]
-    for m in machines:
-        if m.get("state") == MachineStatus.RUNNING.value:
-            return m["id"]
-    return None
-
-
-def test_reset_fault_returns_200_for_fault_machine(client: TestClient):
-    """POST /reset-fault musí vrátit 200 pokud je stroj ve stavu FAULT."""
-    fault_id = _get_fault_machine_id(client)
-    if fault_id is None:
-        pytest.skip("Žádný stroj ve stavu FAULT v aktuální simulaci.")
-
-    response = client.post(
-        f"/api/machines/{fault_id}/reset-fault",
-        json={"note": "Test reset"},
+def test_update_position_returns_200(client: TestClient):
+    """PATCH /position musí vrátit 200 pro existující stanici."""
+    machine_id = client.get("/api/machines").json()["data"][0]["id"]
+    response = client.patch(
+        f"/api/machines/{machine_id}/position",
+        json={"pos_x": 50.0, "pos_y": 25.0},
     )
     assert response.status_code == 200
 
 
-def test_reset_fault_returns_404_for_unknown_machine(client: TestClient):
-    """POST /reset-fault musí vrátit 404 pro neznámé ID."""
-    response = client.post(
-        "/api/machines/neexistuje-999/reset-fault",
-        json={"note": "Test"},
+def test_update_position_returns_404_for_unknown_machine(client: TestClient):
+    """PATCH /position musí vrátit 404 pro neznámou stanici."""
+    response = client.patch(
+        "/api/machines/neexistuje-999/position",
+        json={"pos_x": 50.0, "pos_y": 25.0},
     )
     assert response.status_code == 404
 
 
-def test_reset_fault_returns_422_for_non_fault_machine(client: TestClient):
-    """POST /reset-fault musí vrátit 422 pokud stroj není ve stavu FAULT."""
-    running_id = _get_running_machine_id(client)
-    if running_id is None:
-        pytest.skip("Žádný stroj ve stavu RUNNING v aktuální simulaci.")
-
-    response = client.post(
-        f"/api/machines/{running_id}/reset-fault",
-        json={"note": "Test"},
+def test_update_position_rejects_out_of_range_values(client: TestClient):
+    """PATCH /position musí odmítnout hodnoty mimo rozsah 0–100."""
+    machine_id = client.get("/api/machines").json()["data"][0]["id"]
+    response = client.patch(
+        f"/api/machines/{machine_id}/position",
+        json={"pos_x": 150.0, "pos_y": -5.0},
     )
     assert response.status_code == 422
+
+    body = response.text.lower()
+    assert "traceback" not in body
+    assert "exception" not in body
+
+
+# =============================================================================
+# TESTY — PATCH /api/machines/{id}/position
+# =============================================================================
+
+
+def test_update_position_returns_200(client: TestClient):
+    """PATCH /position musí vrátit 200 pro existující stanici."""
+    machine_id = client.get("/api/machines").json()["data"][0]["id"]
+    response = client.patch(
+        f"/api/machines/{machine_id}/position",
+        json={"pos_x": 50.0, "pos_y": 25.0},
+    )
+    assert response.status_code == 200
+
+
+def test_update_position_returns_404_for_unknown_machine(client: TestClient):
+    """PATCH /position musí vrátit 404 pro neznámou stanici."""
+    response = client.patch(
+        "/api/machines/neexistuje-999/position",
+        json={"pos_x": 50.0, "pos_y": 25.0},
+    )
+    assert response.status_code == 404
+
+
+def test_update_position_rejects_out_of_range_values(client: TestClient):
+    """PATCH /position musí odmítnout hodnoty mimo rozsah 0–100."""
+    machine_id = client.get("/api/machines").json()["data"][0]["id"]
+    response = client.patch(
+        f"/api/machines/{machine_id}/position",
+        json={"pos_x": 150.0, "pos_y": -5.0},
+    )
+    assert response.status_code == 422
+

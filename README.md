@@ -1,20 +1,32 @@
-# MachineViz — Centralizovaný monitoring stavu strojů
+# MachineViz — Monitoring zkušebny v reálném čase
 
-> Interní monitorovací systém pro průmyslové sítě: sledování stavu PLC řídicích stanic v reálném čase, s volitelným přemostěním do office sítě a zobrazením přes webový prohlížeč.
+> Interní monitorovací dashboard pro zkušebnu zátěžových testů.
+> Zobrazuje stanice (`zkusobna-st01..st10`) s testovacími kanály — stav testu, DUT, progress, ETA.
 
 ---
 
 ## Co systém řeší
 
-Firma provozuje PC stanice, které řídí PLC. Technik nebo vedoucí výroby chce vědět **bez osobní přítomnosti u stroje**, v jakém stavu stroj je:
+Technici a vedoucí zkušebny chtějí vidět **bez osobní přítomnosti u stanice**, v jakém stavu jsou probíhající zátěžové testy:
 
-| Stav         | Barva LED | Popis                                  |
-|--------------|-----------|----------------------------------------|
-| `RUNNING`    | 🟢 zelená | Program běží, stroj vyrábí             |
-| `STOPPED`    | ⚫ šedá   | Program zastaven (plánovaně)           |
-| `FAULT`      | 🔴 červená (bliká) | Porucha, vyžaduje zásah         |
-| `MAINTENANCE`| 🟡 žlutá  | Plánovaná údržba                       |
-| `OFFLINE`    | 🔵 tmavá  | Stanice nedostupná / agent neběží      |
+### Stav stanice (`StationStatus`)
+
+| Stav       | Barva LED  | Popis                                       |
+|------------|------------|---------------------------------------------|
+| `ONLINE`   | 🟢 zelená  | Stanice komunikuje, vše v pořádku           |
+| `DEGRADED` | 🟡 žlutá   | Stanice dostupná, ale část kanálů má problém |
+| `OFFLINE`  | 🔵 tmavá   | Stanice nedostupná / agent neběží           |
+
+### Stav kanálu (`ChannelStatus`)
+
+| Stav      | Popis                                     |
+|-----------|-------------------------------------------|
+| `RUNNING` | Test aktivně běží                         |
+| `IDLE`    | DUT vložen, test čeká na spuštění         |
+| `FAULT`   | Chyba testu — vyžaduje zásah             |
+| `PAUSED`  | Test pozastaven operátorem                |
+| `DONE`    | Test dokončen (splněn cílový počet cyklů) |
+| `EMPTY`   | Kanál prázdný                             |
 
 ---
 
@@ -22,59 +34,39 @@ Firma provozuje PC stanice, které řídí PLC. Technik nebo vedoucí výroby ch
 
 ```
 ╔══════════════════════════════════════════════════════════════╗
-║                    INTERNÍ SÍŤ (LAN)                         ║
+║              ZKUŠEBNA — Stanicea zkusobna-st01..st10         ║
 ║                                                              ║
-║  ┌─────────────┐   ┌─────────────┐   ┌─────────────┐        ║
-║  │ PLC-PC #1   │   │ PLC-PC #2   │   │ PLC-PC #N   │        ║
-║  │ ┌─────────┐ │   │ ┌─────────┐ │   │ ┌─────────┐ │        ║
-║  │ │  Agent  │ │   │ │  Agent  │ │   │ │  Agent  │ │        ║
-║  │ │ (Rust)  │ │   │ │ (Rust)  │ │   │ │ (Rust)  │ │        ║
-║  │ └────┬────┘ │   │ └────┬────┘ │   │ └────┬────┘ │        ║
-║  └──────┼──────┘   └──────┼──────┘   └──────┼──────┘        ║
-║         └────────────┬────┘                 │               ║
-║                      │  MQTT (TCP 1883)      │               ║
-║                      └──────────┬────────────┘               ║
-║                                 ▼                            ║
-║                    ┌─────────────────────┐                   ║
-║                    │    Central Server    │                   ║
-║                    │  ┌───────────────┐  │                   ║
-║                    │  │ MQTT Broker   │  │                   ║
-║                    │  │ (Mosquitto)   │  │                   ║
-║                    │  └───────┬───────┘  │                   ║
-║                    │          │          │                   ║
-║                    │  ┌───────▼───────┐  │                   ║
-║                    │  │  Backend API  │  │                   ║
-║                    │  │  (Rust/Axum)  │  │                   ║
-║                    │  └───────┬───────┘  │                   ║
-║                    │          │          │                   ║
-║                    │  ┌───────▼───────┐  │                   ║
-║                    │  │   Database    │  │                   ║
-║                    │  │  (SQLite/PG)  │  │                   ║
-║                    │  └───────────────┘  │                   ║
-║                    └─────────┬───────────┘                   ║
-║                              │  WebSocket + HTTP             ║
-║                    ┌─────────▼───────────┐                   ║
-║                    │   Web Dashboard     │                   ║
-║                    │ (interní přístup)   │                   ║
-║                    └─────────────────────┘                   ║
-╚══════════════════════════════════════════════════════════════╝
-                              │
-                    ══════════╪══════════
-                    WireGuard VPN Tunnel
-                    ══════════╪══════════
-                              │
-╔══════════════════════════════════════════════════════════════╗
-║                   OFFICE SÍŤ (internet)                      ║
-║                              │                               ║
-║                    ┌─────────▼───────────┐                   ║
-║                    │    Office Bridge    │                   ║
-║                    │  (nginx / Rust)     │                   ║
-║                    └─────────┬───────────┘                   ║
-║                              │  HTTPS                        ║
-║                    ┌─────────▼───────────┐                   ║
-║                    │   Web Dashboard     │                   ║
-║                    │  (office přístup)   │                   ║
-║                    └─────────────────────┘                   ║
+║  ┌────────────────┐  ┌────────────────┐  ┌────────────────┐ ║
+║  │  st01 (4 kan.) │  │  st02 (4 kan.) │  │  st10 (2 kan.) │ ║
+║  │  ┌──────────┐  │  │  ┌──────────┐  │  │  ┌──────────┐  │ ║
+║  │  │  Agent   │  │  │  │  Agent   │  │  │  │  Agent   │  │ ║
+║  │  │ (budouc) │  │  │  │ (budouc) │  │  │  │ (budouc) │  │ ║
+║  │  └─────┬────┘  │  │  └─────┬────┘  │  │  └─────┬────┘  │ ║
+║  └────────┼───────┘  └────────┼───────┘  └────────┼───────┘ ║
+║           └──────────────┬────┘                   │         ║
+║                          │  MQTT / Simulátor       │         ║
+║                          └─────────┬───────────────┘         ║
+║                                    ▼                         ║
+║                    ┌───────────────────────────┐             ║
+║                    │       Backend server       │             ║
+║                    │  ┌─────────────────────┐  │             ║
+║                    │  │  Simulátor / MQTT   │  │             ║
+║                    │  │  (MQTTClientInterface) │             ║
+║                    │  └──────────┬──────────┘  │             ║
+║                    │             │             │             ║
+║                    │  ┌──────────▼──────────┐  │             ║
+║                    │  │  FastAPI + WebSocket │  │             ║
+║                    │  └──────────┬──────────┘  │             ║
+║                    │             │             │             ║
+║                    │  ┌──────────▼──────────┐  │             ║
+║                    │  │   SQLite (aiosqlite) │  │             ║
+║                    │  └─────────────────────┘  │             ║
+║                    └──────────────┬────────────┘             ║
+║                                   │  WebSocket + HTTP        ║
+║                    ┌──────────────▼────────────┐             ║
+║                    │      Web Dashboard         │             ║
+║                    │  (HTML/CSS/JS, dark theme) │             ║
+║                    └───────────────────────────┘             ║
 ╚══════════════════════════════════════════════════════════════╝
 ```
 
@@ -82,93 +74,52 @@ Firma provozuje PC stanice, které řídí PLC. Technik nebo vedoucí výroby ch
 
 ## Komponenty systému
 
-### 1. `machine-agent` — agent na každé PLC stanici
-- Tiny Rust daemon (Windows Service)
-- Čte stav řídicí aplikace (soubor / TCP socket / named pipe / ENV)
-- Publikuje stav přes **MQTT** na centrální server
-- Odesílá heartbeat každých N sekund
-- Pokud agent selže → centrální server to pozná jako `OFFLINE`
+### 1. `backend/simulation/` — simulátor stanic *(aktivní nyní)*
+- Generuje realistická stavová data pro 10 stanic
+- Každá stanice má 2–5 testovacích kanálů s DUT, progress a ETA
+- Implementuje `MQTTClientInterface` — swap za reálného agenta bez dotyku API
 
-### 2. `machine-broker` — MQTT broker (Mosquitto)
-- Běží na centrálním serveru
-- Standardní open-source broker, nulová licence
-- Přijímá zprávy od agentů
-- Perzistentní session, QoS 1 (doručení garantováno)
+### 2. `machine-agent` — reálný agent *(Fáze 5 — budoucnost)*
+- Daemon na stanici zkušebny (Python nebo jiný jazyk)
+- Čte stav testu ze stanice (soubor / TCP socket / named pipe)
+- Publikuje `MQTTStatusPayload` na centrální server
+- Odesílá heartbeat každých 30 sekund
 
-### 3. `machine-server` — backend server (Rust / Axum)
-- Subscribuje se na MQTT broker
-- Ukládá historii stavů do databáze
-- Poskytuje REST API a **WebSocket** pro dashboard
-- Detekuje výpadek agenta (timeout heartbeatu → stav `OFFLINE`)
-- Případně odesílá notifikace (email, Webhook)
+### 3. `backend/` — FastAPI server (Python 3.13)
+- Přijímá data od simulátoru / MQTT agenta
+- Ukládá historii přechodů do SQLite databáze
+- Poskytuje REST API a **WebSocket** pro real-time push
+- Servíruje statický frontend
 
-### 4. `machine-dashboard` — webový dashboard
-- Přístupný z interní sítě i z office sítě
-- LED indikátory pro každý stroj (CSS animace)
+### 4. `frontend/` — webový dashboard (vanilla HTML/CSS/JS)
+- Karty stanic s LED indikátory
 - Real-time aktualizace přes WebSocket
-- Historie stavů, časové grafy
-- Konfigurační panel (názvy strojů, skupiny, prahy alertů)
-
-### 5. `machine-bridge` — přemostění do office sítě
-- WireGuard VPN tunel (nastaví IT oddělení)
-- nginx nebo Rust reverse proxy na office straně
-- HTTPS + autentizace (JWT / Basic Auth)
+- Drag & drop přemístění karet na mapě haly
+- Detail stanice — kanály s progress bary a ETA
+- Industriální dark theme, bez externích CSS frameworků
 
 ---
 
 ## Technologický stack
 
-| Komponenta          | Technologie           | Zdůvodnění                                         |
-|---------------------|-----------------------|----------------------------------------------------|
-| Agent               | **Rust** + `rumqttc`  | Malá binárka, nulový overhead, Windows Service     |
-| MQTT Broker         | **Mosquitto**         | Průmyslový standard, open-source, spolehlivý       |
-| Backend             | **Rust** + `axum`     | Výkon, bezpečnost paměti, async I/O                |
-| Databáze (MVP)      | **SQLite** + `sqlx`   | Nulová instalace, pro začátek ideální              |
-| Databáze (produkce) | **PostgreSQL**        | Škálovatelnost, lepší dotazy nad historií          |
-| Frontend            | **HTML/CSS/JS** nebo **Svelte** | Jednoduché LED indikátory, real-time WS  |
-| VPN tunel           | **WireGuard**         | Moderní, rychlý, minimální konfigurace             |
-| Reverse proxy       | **nginx**             | Standardní řešení, SSL terminace                   |
-
----
-
-## Co budeš potřebovat od IT oddělení
-
-### Povinné (fáze 1 — interní monitoring)
-
-- [ ] **Jeden dedikovaný server** (nebo VM) na interní síti
-  - Linux (Ubuntu/Debian doporučeno) nebo Windows Server
-  - Min. 2 CPU, 4 GB RAM, 50 GB disk
-  - Statická IP adresa v interní síti
-- [ ] **Otevřený port 1883** (MQTT) na interním firewallu
-  - Pouze pro komunikaci z PLC stanic na centrální server
-  - Pouze interní, ne přes internet
-- [ ] **Otevřený port 8080** (nebo 80/443) pro webový dashboard
-  - Přístup z interní sítě pro prohlížeč
-- [ ] **Oprávnění instalovat software** na PLC stanice
-  - Instalace Windows Service (Rust agent binárka)
-  - Spuštění jako SYSTEM nebo dedikovaný účet
-
-### Volitelné (fáze 2 — office přístup)
-
-- [ ] **WireGuard VPN tunel** mezi interní a office sítí
-  - Propojení dvou serverů (interní ↔ office)
-  - Nebo L2TP/IPSec pokud WireGuard není možný
-- [ ] **Server v office síti** (nebo DMZ)
-  - Nginx/proxy server
-  - Statická veřejná/office IP nebo hostname
-- [ ] **SSL certifikát** pro HTTPS (Let's Encrypt pokud je internet)
-- [ ] **DNS záznam** pro přístup přes název (`machinewatch.firma.cz`)
+| Komponenta        | Technologie              | Zdůvodnění                                      |
+|-------------------|--------------------------|-------------------------------------------------|
+| Backend           | **Python 3.13 / FastAPI**| Rychlý vývoj, async, Pydantic validace          |
+| Databáze (MVP)    | **SQLite / aiosqlite**   | Nulová instalace, WAL mode pro async přístup    |
+| Databáze (produkce) | **PostgreSQL**         | Škálovatelnost, lepší dotazy nad historií       |
+| Simulátor         | **Python (interní)**     | Swap za reálný MQTT agent bez dotyku API        |
+| Frontend          | **Vanilla HTML/CSS/JS**  | Žádné závislosti, snazší auditování, rychlé     |
+| Reverse proxy     | **nginx** (plánováno)    | HTTPS terminace, statický obsah                 |
 
 ---
 
 ## Bezpečnostní principy
 
-1. **MQTT broker** v interní síti — žádný přístup z internetu
-2. **Agenti** komunikují pouze jednosměrně (publish), nenaslouchají
-3. **Backend API** je chráněn autentizací (JWT tokeny)
-4. **VPN tunel** šifruje veškerý traffic mezi sítěmi
-5. **Dashboard** je za HTTPS a přihlášením
-6. Žádná citlivá data (hesla, klíče) nejsou v kódu — konfigurace přes ENV
+1. **Frontend nekomunikuje přímo s DB** — výhradně přes REST API a WebSocket
+2. **Žádná citlivá data** v kódu — konfigurace přes ENV proměnné
+3. **UI nikdy nezobrazí stack trace** — přívětivé chybové hlášky
+4. **Každá chyba je zalogována** s kontextem na serveru
+5. Autentizace plánována v Fázi 4 (JWT + nginx HTTPS)
 
 ---
 
@@ -197,48 +148,51 @@ machine_control_vizual/
 │
 ├── machine-dashboard/      # Web frontend
 │   ├── index.html
-│   ├── style.css
-│   ├── app.js              # WebSocket + LED logika
-│   └── assets/
-│
-├── machine-bridge/         # (fáze 2) Office proxy
-│   ├── src/
-│   └── Cargo.toml
-│
-├── deploy/                 # Konfigurace nasazení
-│   ├── mosquitto.conf
-│   ├── nginx.conf
-│   ├── wireguard/
-│   └── systemd/
-│
-├── docs/                   # Dokumentace
-│   ├── ARCHITECTURE.md
-│   └── IT_CHECKLIST.md
-│
-├── README.md
+## Struktura repozitáře
+
+```
+machine_control_vizual/
+├── backend/
+│   ├── core/           # Doménové modely, stavové automaty, schémata
+│   ├── simulation/     # Simulátor stanic a kanálů
+│   ├── mqtt/           # MQTTClientInterface (kontrakt pro swap za reálný klient)
+│   ├── db/             # Databázová vrstva (repository pattern)
+│   ├── api/            # REST endpointy + WebSocket
+│   ├── config.py
+│   └── main.py
+├── frontend/
+│   ├── index.html
+│   ├── css/            # variables.css, layout.css, components.css
+│   └── js/             # api.js, state.js, components.js, dashboard.js
+├── tests/
+│   ├── unit/
+│   └── integration/
+├── docs/
+│   └── ARCHITECTURE.md
+├── requirements.txt
+├── pyproject.toml
 └── ROADMAP.md
 ```
 
 ---
 
-## Rychlý start (bude doplněno)
+## Rychlý start
 
-```bash
-# 1. Naklonuj repozitář
-git clone ...
+```powershell
+# 1. Aktivace virtuálního prostředí
+.\.venv\Scripts\Activate.ps1
 
-# 2. Postav agenta
-cd machine-agent && cargo build --release
+# 2. Instalace závislostí
+.\.venv\Scripts\pip install -r requirements.txt
 
-# 3. Naklonuj konfiguraci
-cp machine-agent/config.example.toml machine-agent/config.toml
-# Edituj: MQTT broker IP, Machine ID, port řídicí aplikace
+# 3. Spuštění vývojového serveru
+.\.venv\Scripts\uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
 
-# 4. Spusť server
-cd machine-server && cargo run
+# 4. Otevři dashboard
+# http://localhost:8000
 
-# 5. Otevři dashboard
-# http://<server-ip>:8080
+# Testy
+.\.venv\Scripts\pytest tests/ -v
 ```
 
 ---

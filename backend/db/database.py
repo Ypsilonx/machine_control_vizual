@@ -51,21 +51,46 @@ CREATE TABLE IF NOT EXISTS machine_current (
 );
 """
 
-_CREATE_MACHINE_STATES = """
-CREATE TABLE IF NOT EXISTS machine_states (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    machine_id   TEXT NOT NULL,
-    state        TEXT NOT NULL,
-    program_name TEXT,
-    note         TEXT,
-    recorded_at  TEXT NOT NULL,
+# test_channels: aktuální stav každého testovacího kanálu na stanici.
+# Upsertuje se při každé zprávě — vždy obsahuje poslední known stav.
+_CREATE_TEST_CHANNELS = """
+CREATE TABLE IF NOT EXISTS test_channels (
+    machine_id      TEXT NOT NULL,
+    channel_id      TEXT NOT NULL,
+    status          TEXT NOT NULL,
+    dut_name        TEXT,
+    project_number  TEXT,
+    cycle_count     INTEGER NOT NULL DEFAULT 0,
+    cycle_target    INTEGER,
+    progress_pct    REAL,
+    eta_seconds     INTEGER,
+    updated_at      TEXT NOT NULL,
+    PRIMARY KEY (machine_id, channel_id),
     FOREIGN KEY (machine_id) REFERENCES machines(id)
 );
 """
 
+_CREATE_MACHINE_STATES = """
+CREATE TABLE IF NOT EXISTS machine_states (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id    TEXT NOT NULL,
+    state         TEXT NOT NULL,
+    note          TEXT,
+    channels_json TEXT,
+    recorded_at   TEXT NOT NULL,
+    FOREIGN KEY (machine_id) REFERENCES machines(id)
+);
+"""
+
+# Migrace pro existující machine_states — přidá channels_json pokud chybí
+_MIGRATE_MACHINE_STATES = [
+    "ALTER TABLE machine_states ADD COLUMN channels_json TEXT;",
+]
+
 _CREATE_INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_states_machine_id   ON machine_states(machine_id);",
     "CREATE INDEX IF NOT EXISTS idx_states_recorded_at  ON machine_states(recorded_at);",
+    "CREATE INDEX IF NOT EXISTS idx_channels_machine_id ON test_channels(machine_id);",
 ]
 
 
@@ -84,12 +109,13 @@ async def create_tables(conn: aiosqlite.Connection) -> None:
     await conn.execute("PRAGMA journal_mode=WAL;")
     await conn.execute(_CREATE_MACHINES)
     await conn.execute(_CREATE_MACHINE_CURRENT)
+    await conn.execute(_CREATE_TEST_CHANNELS)
     await conn.execute(_CREATE_MACHINE_STATES)
     for idx_sql in _CREATE_INDEXES:
         await conn.execute(idx_sql)
 
-    # Migrace: přidej sloupce pozice pokud chybí (ALTER TABLE ignoruje pokud existují)
-    for migration_sql in _MIGRATE_MACHINES_POS:
+    # Migrace: přidej sloupce pokud chybí (ALTER TABLE selže tiše pokud existují)
+    for migration_sql in [*_MIGRATE_MACHINES_POS, *_MIGRATE_MACHINE_STATES]:
         try:
             await conn.execute(migration_sql)
         except Exception:

@@ -1,9 +1,13 @@
 """
-Simulace jednoho virtuálního stroje.
+Simulace testovací stanice a jejích testovacích kanálů.
 
-Každý stroj má svůj stav, program a interní logiku pro náhodné přechody.
-Třída MachineSim je záměrně oddělena od simulátoru — jeden soubor = jedna odpovědnost.
-Simulátor (simulator.py) řídí čas a volá tick() na každém stroji.
+Dvouúrovňová simulace:
+  - MachineSim  — stanice jako celek (komunikace, ONLINE/OFFLINE/MAINTENANCE).
+  - ChannelSim  — jeden testovací kanál (durability test sedadlového systému).
+
+Každá stanice má 1–3 nezávislé kanály, každý sleduje vlastní test.
+Třída je záměrně oddělena od simulátoru — jeden soubor = jedna odpovědnost.
+Simulátor (simulator.py) řídí čas a volá tick() na každé stanici.
 """
 
 # =============================================================================
@@ -15,7 +19,13 @@ import random
 from datetime import datetime, timezone
 from typing import Optional
 
-from backend.core.models import ALLOWED_TRANSITIONS, MachineStatus
+from backend.core.models import (
+    CHANNEL_TRANSITIONS,
+    STATION_TRANSITIONS,
+    ChannelStatus,
+    StationStatus,
+    TestChannel,
+)
 from backend.core.schemas import MQTTStatusPayload
 
 # =============================================================================
@@ -24,105 +34,301 @@ from backend.core.schemas import MQTTStatusPayload
 
 logger = logging.getLogger(__name__)
 
-# Pravděpodobnosti přechodu stavů za jeden tick (0.0 – 1.0).
-# Součet pravděpodobností pro jeden zdrojový stav musí být < 1.0
-# (zbytek = stroj zůstane v aktuálním stavu).
-# Hodnoty jsou kalibrovány pro tick_interval ~5 sekund.
-TRANSITION_PROBABILITIES: dict[tuple[MachineStatus, MachineStatus], float] = {
-    # Ze stavu RUNNING — poruchy jsou vzácné, zastávky občasné
-    (MachineStatus.RUNNING, MachineStatus.FAULT):        0.010,
-    (MachineStatus.RUNNING, MachineStatus.STOPPED):      0.030,
-    (MachineStatus.RUNNING, MachineStatus.MAINTENANCE):  0.005,
-
-    # Ze stavu STOPPED — operátor obvykle stroj brzy spustí
-    (MachineStatus.STOPPED, MachineStatus.RUNNING):      0.150,
-    (MachineStatus.STOPPED, MachineStatus.MAINTENANCE):  0.020,
-
-    # Ze stavu MAINTENANCE — údržba trvá déle, ale stroj se vrátí
-    (MachineStatus.MAINTENANCE, MachineStatus.RUNNING):  0.120,
-    (MachineStatus.MAINTENANCE, MachineStatus.STOPPED):  0.030,
-
-    # Ze stavu FAULT — žádný náhodný přechod (lepivý stav, reset přes API)
-
-    # Ze stavu OFFLINE — stroj se znovu připojí nebo zůstane offline
-    (MachineStatus.OFFLINE, MachineStatus.RUNNING):      0.200,
-    (MachineStatus.OFFLINE, MachineStatus.STOPPED):      0.080,
+# Pravděpodobnosti přechodů stavu STANICE za jeden tick.
+# Hodnoty kalibrované pro tick_interval ~5 sekund.
+STATION_TRANSITION_PROBS: dict[tuple[StationStatus, StationStatus], float] = {
+    # ONLINE → OFFLINE: síť výpadne vzácně
+    (StationStatus.ONLINE, StationStatus.OFFLINE): 0.003,
+    # OFFLINE → ONLINE: stanice se brzy reconnektuje
+    (StationStatus.OFFLINE, StationStatus.ONLINE): 0.250,
+    # MAINTENANCE přechody jsou pouze ruční (via agent) — žádná auto-pravděpodobnost
 }
 
-# Vzorové názvy programů pro realistická data
-SAMPLE_PROGRAMS: list[str] = [
-    "Program_Linka1_v2.3",
-    "Program_Linka1_v2.4",
-    "Recetura_A_Standard",
-    "Recetura_B_Export",
-    "Kalibrace_v1.0",
-    "Servisni_mod",
-    "Test_cyklus_QA",
+# Pravděpodobnosti přechodů stavu KANÁLU za jeden tick.
+CHANNEL_TRANSITION_PROBS: dict[tuple[ChannelStatus, ChannelStatus], float] = {
+    # Ze stavu RUNNING
+    (ChannelStatus.RUNNING, ChannelStatus.FAULT):      0.008,  # porucha testu (vzácná)
+    (ChannelStatus.RUNNING, ChannelStatus.STOPPED):    0.020,  # přerušení testu
+    (ChannelStatus.RUNNING, ChannelStatus.COMPLETED):  0.005,  # dokončení (závisí na cycle_target)
+
+    # Ze stavu STOPPED
+    (ChannelStatus.STOPPED, ChannelStatus.RUNNING):    0.120,  # technik spustí test
+
+    # Ze stavu COMPLETED
+    (ChannelStatus.COMPLETED, ChannelStatus.RUNNING):  0.060,  # nový test na stejném kanálu
+    (ChannelStatus.COMPLETED, ChannelStatus.STOPPED):  0.020,
+
+    # FAULT: žádný náhodný přechod — výstup jen fyzicky na stanici
+}
+
+# Cyklická přidávání za tick při stavu RUNNING (simulace průběhu testu).
+# Realistická hodnota závisí na rychlosti testovacího rigu — zde jen demo.
+CYCLES_PER_TICK_MIN: int = 2
+CYCLES_PER_TICK_MAX: int = 12
+
+# Vzorové DUT (Device Under Test) — sedadlové systémy
+SAMPLE_DUTS: list[str] = [
+    "Seat System A4-Pro",
+    "Seat System A4-Comfort",
+    "Lumbar Support B2",
+    "Headrest Module C1",
+    "Recliner Mechanism D3",
+    "Side Bolster F7",
+    "Folding Backrest G2",
 ]
 
+# Vzorová čísla projektů
+SAMPLE_PROJECTS: list[str] = [
+    "PRJ-2026-047",
+    "PRJ-2026-031",
+    "PRJ-2025-112",
+    "PRJ-2026-058",
+    "PRJ-2025-099",
+    "PRJ-2026-012",
+]
+
+# Možné cílové počty cyklů (durability test targets)
+SAMPLE_CYCLE_TARGETS: list[int] = [1_000, 2_000, 5_000, 10_000, 20_000]
+
 # =============================================================================
-# CORE LOGIC
+# CORE LOGIC — Testovací kanál
+# =============================================================================
+
+
+class ChannelSim:
+    """
+    Simulace jednoho testovacího kanálu (slotu) na stanici.
+
+    Každý kanál sleduje nezávislý durability test sedadlového systému.
+    Přechody stavů jsou náhodné (RUNNING → FAULT, STOPPED, COMPLETED).
+    FAULT je záměrně „lepivý" — výstup probíhá fyzicky na stanici.
+    """
+
+    def __init__(
+        self,
+        channel_id: str,
+        initial_status: ChannelStatus,
+        rng: random.Random,
+    ) -> None:
+        """
+        Inicializuje simulovaný testovací kanál.
+
+        Args:
+            channel_id: Identifikátor kanálu (např. 'slot-1').
+            initial_status: Počáteční stav testu.
+            rng: Instance generátoru náhodných čísel.
+        """
+        self.channel_id = channel_id
+        self._status = initial_status
+        self._rng = rng
+
+        # Přiřaď testovací parametry pro „aktivní" kanály
+        if initial_status != ChannelStatus.STOPPED:
+            self._dut_name: Optional[str] = rng.choice(SAMPLE_DUTS)
+            self._project_number: Optional[str] = rng.choice(SAMPLE_PROJECTS)
+            self._cycle_target: Optional[int] = rng.choice(SAMPLE_CYCLE_TARGETS)
+            # Náhodný startovní pokrok (0–40 % z cíle)
+            self._cycle_count: int = rng.randint(0, self._cycle_target // 3)
+        else:
+            self._dut_name = None
+            self._project_number = None
+            self._cycle_target = None
+            self._cycle_count = 0
+
+    @property
+    def status(self) -> ChannelStatus:
+        """Aktuální stav kanálu."""
+        return self._status
+
+    def tick(self) -> bool:
+        """
+        Provede jeden simulační krok kanálu.
+
+        Při stavu RUNNING inkrementuje cykly a případně přejde do COMPLETED
+        pokud je dosažen cycle_target. Jinak zkouší náhodný přechod.
+
+        Returns:
+            True pokud došlo k jakékoli změně (stav nebo počet cyklů).
+        """
+        if self._status == ChannelStatus.RUNNING:
+            # Inkrementuj cykly
+            increment = self._rng.randint(CYCLES_PER_TICK_MIN, CYCLES_PER_TICK_MAX)
+            self._cycle_count += increment
+
+            # Automaticky přejdi do COMPLETED při dosažení cíle
+            if self._cycle_target and self._cycle_count >= self._cycle_target:
+                self._cycle_count = self._cycle_target
+                self._status = ChannelStatus.COMPLETED
+                logger.debug("Kanál '%s' dokončil test (target=%d).", self.channel_id, self._cycle_target)
+                return True
+
+            # Zkus náhodný přechod (FAULT, STOPPED)
+            if self._try_transition():
+                return True
+
+            # Cykly se změnily — reportujeme i bez změny stavu
+            return True
+
+        elif self._status in (ChannelStatus.STOPPED, ChannelStatus.COMPLETED):
+            return self._try_transition()
+
+        # FAULT: žádná auto-změna
+        return False
+
+    def force_status(
+        self,
+        new_status: ChannelStatus,
+        dut_name: Optional[str] = None,
+        project_number: Optional[str] = None,
+        cycle_target: Optional[int] = None,
+    ) -> None:
+        """
+        Vynutí přímý přechod kanálu do zadaného stavu.
+
+        Použití: reset FAULT kanálu při startu nového testu.
+
+        Args:
+            new_status: Cílový stav kanálu.
+            dut_name: Nový název DUT (volitelné, přiřadí se náhodně pokud None a status=RUNNING).
+            project_number: Číslo projektu (volitelné).
+            cycle_target: Cílový počet cyklů (volitelné).
+        """
+        self._status = new_status
+        if new_status == ChannelStatus.RUNNING:
+            self._dut_name = dut_name or self._rng.choice(SAMPLE_DUTS)
+            self._project_number = project_number or self._rng.choice(SAMPLE_PROJECTS)
+            self._cycle_target = cycle_target or self._rng.choice(SAMPLE_CYCLE_TARGETS)
+            self._cycle_count = 0
+        elif new_status == ChannelStatus.STOPPED:
+            self._cycle_count = 0
+
+    def build_channel(self) -> TestChannel:
+        """
+        Vytvoří TestChannel z aktuálního stavu kanálu.
+
+        Returns:
+            Validovaný TestChannel objekt připravený k zařazení do MQTTStatusPayload.
+        """
+        progress: Optional[float] = None
+        eta: Optional[int] = None
+
+        if self._cycle_target and self._cycle_target > 0:
+            progress = round(min(100.0, (self._cycle_count / self._cycle_target) * 100), 1)
+
+            if self._status == ChannelStatus.RUNNING:
+                remaining = self._cycle_target - self._cycle_count
+                if remaining > 0:
+                    # Odhad: průměrná rychlost (cykly/tick * ticky/sekunda)
+                    avg_rate = (CYCLES_PER_TICK_MIN + CYCLES_PER_TICK_MAX) / 2  # cykly/tick
+                    ticks_per_sec = 1.0 / 5.0  # předpokládáme 5s tick
+                    eta = int(remaining / (avg_rate * ticks_per_sec))
+
+        return TestChannel(
+            channel_id=self.channel_id,
+            status=self._status,
+            dut_name=self._dut_name,
+            project_number=self._project_number,
+            cycle_count=self._cycle_count,
+            cycle_target=self._cycle_target,
+            progress_pct=progress,
+            eta_seconds=eta,
+        )
+
+    def _try_transition(self) -> bool:
+        """
+        Zkusí náhodný přechod do jiného stavu.
+
+        Returns:
+            True pokud ke změně stavu došlo.
+        """
+        allowed = CHANNEL_TRANSITIONS.get(self._status, set())
+        for target in allowed:
+            prob = CHANNEL_TRANSITION_PROBS.get((self._status, target), 0.0)
+            if prob > 0.0 and self._rng.random() < prob:
+                logger.debug(
+                    "Kanál '%s': %s → %s", self.channel_id, self._status.value, target.value
+                )
+                self._status = target
+                if target == ChannelStatus.RUNNING:
+                    self._dut_name = self._rng.choice(SAMPLE_DUTS)
+                    self._project_number = self._rng.choice(SAMPLE_PROJECTS)
+                    self._cycle_target = self._rng.choice(SAMPLE_CYCLE_TARGETS)
+                    self._cycle_count = 0
+                elif target == ChannelStatus.STOPPED:
+                    self._cycle_count = 0
+                return True
+        return False
+
+
+# =============================================================================
+# CORE LOGIC — Testovací stanice
 # =============================================================================
 
 
 class MachineSim:
     """
-    Simulace jednoho průmyslového stroje.
+    Simulace jedné testovací stanice.
 
-    Udržuje aktuální stav a při každém volání tick() náhodně rozhoduje
-    o případném přechodu do jiného stavu podle definovaných pravděpodobností.
+    Spravuje stav stanice jako celku (ONLINE/OFFLINE/MAINTENANCE) a
+    kolekci testovacích kanálů (ChannelSim). Každý tick aktualizuje
+    stav stanice i kanálů a vrátí payload pokud se cokoliv změnilo.
 
-    Přechod do FAULT je možný ze stavu RUNNING, ale zpět z FAULT lze stroj
-    dostat pouze explicitním voláním force_status() — stejně jako v reálném
-    systému kde operátor musí poruchu vědomě potvrdit.
+    OFFLINE: stanice nekomunikuje, kanály se neaktualizují.
+    MAINTENANCE: stanice komunikuje, ale kanály neběží.
     """
 
     def __init__(
         self,
         machine_id: str,
         display_name: str,
-        initial_status: MachineStatus = MachineStatus.STOPPED,
+        num_channels: int = 2,
+        initial_status: StationStatus = StationStatus.ONLINE,
         rng: Optional[random.Random] = None,
     ) -> None:
         """
-        Inicializuje simulovaný stroj.
+        Inicializuje simulovanou testovací stanici.
 
         Args:
-            machine_id: Unikátní identifikátor stroje (např. "linkaA-pc01").
-            display_name: Čitelný název pro UI (např. "Linka A – Stanice 1").
-            initial_status: Počáteční stav stroje. Výchozí je STOPPED.
+            machine_id: Unikátní identifikátor stanice (např. 'zkusobna-st01').
+            display_name: Čitelný název pro UI.
+            num_channels: Počet testovacích kanálů (1–3). Výchozí je 2.
+            initial_status: Počáteční stav stanice. Výchozí je ONLINE.
             rng: Instance random.Random pro reprodukovatelné testy.
-                 Pokud není zadána, použije se sdílený globální generátor.
         """
         self.machine_id = machine_id
         self.display_name = display_name
         self._status = initial_status
-        self._program_name: Optional[str] = None
         self._note: Optional[str] = None
         self._state_since: datetime = datetime.now(timezone.utc)
         self._rng: random.Random = rng or random.Random()
 
-        # Přiřaď program pokud stroj startuje jako RUNNING
-        if initial_status == MachineStatus.RUNNING:
-            self._program_name = self._rng.choice(SAMPLE_PROGRAMS)
+        # Inicializace kanálů — každý dostane vlastní RNG odvozený od hlavního
+        initial_channel_statuses = [
+            ChannelStatus.RUNNING, ChannelStatus.RUNNING, ChannelStatus.STOPPED,
+            ChannelStatus.FAULT, ChannelStatus.COMPLETED,
+        ]
+        self._channels: list[ChannelSim] = []
+        for i in range(max(0, num_channels)):
+            ch_status = self._rng.choice(initial_channel_statuses)
+            ch_rng = random.Random(self._rng.randint(0, 2**32 - 1))
+            self._channels.append(ChannelSim(
+                channel_id=f"slot-{i + 1}",
+                initial_status=ch_status,
+                rng=ch_rng,
+            ))
 
     # -------------------------------------------------------------------------
     # Veřejné vlastnosti (read-only snapshot)
     # -------------------------------------------------------------------------
 
     @property
-    def status(self) -> MachineStatus:
-        """Aktuální stav stroje."""
+    def status(self) -> StationStatus:
+        """Aktuální stav stanice."""
         return self._status
-
-    @property
-    def machine_id_str(self) -> str:
-        """ID stroje jako string (aliased pro čitelnost)."""
-        return self.machine_id
 
     def build_payload(self) -> MQTTStatusPayload:
         """
-        Vytvoří MQTTStatusPayload z aktuálního stavu stroje.
+        Vytvoří MQTTStatusPayload z aktuálního stavu stanice a všech kanálů.
 
         Payload má stejnou strukturu jako zpráva od reálného agenta —
         tím je zaručena kompatibilita simulátoru s celým systémem.
@@ -132,11 +338,11 @@ class MachineSim:
         """
         return MQTTStatusPayload(
             machine_id=self.machine_id,
-            status=self._status,
-            program_name=self._program_name,
+            station_status=self._status,
             note=self._note,
             state_since=self._state_since,
             timestamp=datetime.now(timezone.utc),
+            channels=[ch.build_channel() for ch in self._channels],
         )
 
     # -------------------------------------------------------------------------
@@ -145,95 +351,75 @@ class MachineSim:
 
     def tick(self) -> Optional[MQTTStatusPayload]:
         """
-        Provede jeden simulační krok — rozhodne zda dojde ke změně stavu.
+        Provede jeden simulační krok stanice a jejích kanálů.
 
-        Prochází možné přechody ze současného stavu a náhodně vybere
-        zda k přechodu dojde. Pokud ano, aktualizuje stav a vrátí payload.
-        Pokud ne, vrátí None (žádná změna = žádná zpráva).
+        Logika:
+        1. Zkusí přechod stavu stanice (ONLINE ↔ OFFLINE).
+        2. Pokud je stanice ONLINE, tickne všechny kanály.
+        3. Vrátí payload pokud se cokoliv změnilo.
 
         Returns:
-            MQTTStatusPayload pokud došlo ke změně stavu, jinak None.
+            MQTTStatusPayload pokud došlo ke změně, jinak None.
         """
-        allowed = ALLOWED_TRANSITIONS.get(self._status, set())
-        if not allowed:
-            # FAULT a prázdné množiny — žádný náhodný přechod
-            return None
+        station_changed = self._try_station_transition()
 
-        for target_status in allowed:
-            probability = TRANSITION_PROBABILITIES.get(
-                (self._status, target_status), 0.0
-            )
-            if probability > 0.0 and self._rng.random() < probability:
-                return self._apply_transition(target_status)
+        channels_changed = False
+        if self._status == StationStatus.ONLINE:
+            for ch in self._channels:
+                if ch.tick():
+                    channels_changed = True
 
+        if station_changed or channels_changed:
+            return self.build_payload()
         return None
 
     def force_status(
         self,
-        new_status: MachineStatus,
+        new_status: StationStatus,
         note: Optional[str] = None,
     ) -> MQTTStatusPayload:
         """
-        Vynutí přímý přechod do zadaného stavu bez ohledu na pravděpodobnosti.
+        Vynutí přímý přechod stanice do zadaného stavu.
 
-        Slouží pro:
-        - Reset FAULT stavu operátorem přes API
-        - Ruční testování přechodů v dashboardu
-        - Inicializaci strojů při startu simulátoru
-
-        Ignoruje ALLOWED_TRANSITIONS — záměrně, aby šlo resetovat i FAULT.
+        Použití: manuální testování přechodů nebo nastavení MAINTENANCE.
+        Ignoruje STATION_TRANSITIONS — záměrně, pro maximální flexibilitu.
 
         Args:
-            new_status: Cílový stav.
-            note: Volitelná poznámka (např. "Ručně resetováno operátorem").
+            new_status: Cílový stav stanice.
+            note: Volitelná poznámka (zobrazí se v dashboardu).
 
         Returns:
             MQTTStatusPayload s novým stavem.
         """
         logger.info(
-            "Vynucená změna stavu stroje '%s': %s → %s",
-            self.machine_id,
-            self._status.value,
-            new_status.value,
+            "Vynucená změna stavu stanice '%s': %s → %s",
+            self.machine_id, self._status.value, new_status.value,
         )
-        return self._apply_transition(new_status, note=note)
+        self._status = new_status
+        self._state_since = datetime.now(timezone.utc)
+        self._note = note
+        return self.build_payload()
 
     # -------------------------------------------------------------------------
     # Interní helpers
     # -------------------------------------------------------------------------
 
-    def _apply_transition(
-        self,
-        new_status: MachineStatus,
-        note: Optional[str] = None,
-    ) -> MQTTStatusPayload:
+    def _try_station_transition(self) -> bool:
         """
-        Provede přechod do nového stavu a vrátí payload.
-
-        Args:
-            new_status: Cílový stav.
-            note: Volitelná poznámka k přechodu.
+        Zkusí náhodný přechod stavu stanice.
 
         Returns:
-            MQTTStatusPayload reflektující nový stav.
+            True pokud ke změně stavu stanice došlo.
         """
-        logger.debug(
-            "Stroj '%s': %s → %s",
-            self.machine_id,
-            self._status.value,
-            new_status.value,
-        )
-        self._status = new_status
-        self._state_since = datetime.now(timezone.utc)
-        self._note = note
-
-        # Aktualizuj program name podle nového stavu
-        if new_status == MachineStatus.RUNNING:
-            self._program_name = self._rng.choice(SAMPLE_PROGRAMS)
-        elif new_status in (MachineStatus.OFFLINE, MachineStatus.FAULT):
-            # Program zůstane viditelný při FAULT (pomůže s diagnostikou)
-            # Při OFFLINE program smažeme — stroj nekomunikuje
-            if new_status == MachineStatus.OFFLINE:
-                self._program_name = None
-
-        return self.build_payload()
+        allowed = STATION_TRANSITIONS.get(self._status, set())
+        for target in allowed:
+            prob = STATION_TRANSITION_PROBS.get((self._status, target), 0.0)
+            if prob > 0.0 and self._rng.random() < prob:
+                logger.debug(
+                    "Stanice '%s': %s → %s", self.machine_id, self._status.value, target.value
+                )
+                self._status = target
+                self._state_since = datetime.now(timezone.utc)
+                self._note = None
+                return True
+        return False

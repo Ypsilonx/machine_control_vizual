@@ -14,7 +14,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from backend.core.models import MachineStatus
+from backend.core.models import StationStatus
 from backend.core.schemas import MQTTStatusPayload
 from backend.mqtt.interface import MQTTClientInterface
 
@@ -47,7 +47,7 @@ def make_payload(machine_id: str = "test-01") -> MQTTStatusPayload:
     """Vytvoří validní MQTTStatusPayload pro testovací účely."""
     return MQTTStatusPayload(
         machine_id=machine_id,
-        status=MachineStatus.RUNNING,
+        station_status=StationStatus.ONLINE,
         state_since=NOW,
         timestamp=NOW,
     )
@@ -122,7 +122,7 @@ def test_callback_receives_correct_payload():
 
     assert len(received) == 1
     assert received[0].machine_id == "linkaA-pc01"
-    assert received[0].status == MachineStatus.RUNNING
+    assert received[0].station_status == StationStatus.ONLINE
 
 
 def test_callback_can_be_replaced():

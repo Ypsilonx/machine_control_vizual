@@ -1,152 +1,147 @@
 # ROADMAP — MachineViz
 
 > Plán vývoje rozdělen do fází. Každá fáze je samostatně funkční celek — nepotřebuješ mít hotové vše najednou.
+>
+> **Stack:** Python 3.13 / FastAPI / aiosqlite / Pydantic v2 — simulátor místo reálného MQTT agenta dokud není hardware.
 
 ---
 
-## Fáze 0 — Příprava a proof of concept
-**Cíl:** Ověřit, že celá komunikační linka funguje — od agenta přes broker až po zobrazení.  
-**Odhadovaný rozsah:** 1–2 týdny
+## ✅ Fáze 1 — MVP Backend (DOKONČENO)
 
-### Úkoly
-- [ ] Nastavit MQTT broker Mosquitto lokálně na vývojovém PC
-- [ ] Napsat minimální Rust agent: čte pevně daný stav, publikuje na MQTT
-- [ ] Napsat minimální Rust server: subscribuje MQTT, tiskne do konzole
-- [ ] Ověřit komunikaci agenta ↔ broker ↔ server na jednom PC
-- [ ] Rozhodnout o způsobu čtení stavu z řídicí aplikace (viz ARCHITECTURE.md)
-- [ ] Zvolit formát zpráv (JSON, MessagePack...)
-- [ ] Definovat MQTT topic strukturu
+**Cíl:** Plně funkční backend — doménový model, databáze, REST API, WebSocket, simulátor, testy.
 
-### Výstup
-Funkční pipeline: `agent → MQTT → server → výpis stavu v konzoli`
+### Dokončeno (duben 2026)
 
----
+#### Doménový model (`backend/core/`)
+- [x] `StationStatus`: `ONLINE` | `DEGRADED` | `OFFLINE` — stav celé stanice
+- [x] `ChannelStatus`: `RUNNING` | `IDLE` | `FAULT` | `PAUSED` | `DONE` | `EMPTY` — stav jednoho kanálu
+- [x] `TestChannel`: model kanálu s `dut_name`, `project_number`, `cycle_count`, `cycle_target`, `progress_pct`, `eta_seconds`
+- [x] Stavové automaty `STATION_TRANSITIONS` a `CHANNEL_TRANSITIONS`
+- [x] Schémata `MQTTStatusPayload` (station_status + channels[]) a `MQTTHeartbeatPayload`
 
-## Fáze 1 — MVP: Interní monitoring
-**Cíl:** Systém běží v interní síti, zobrazuje stavy strojů v prohlížeči.  
-**Závislosti na IT:** Centrální server se statickou IP, porty 1883 a 8080
+#### Databáze (`backend/db/`)
+- [x] Tabulky: `machines`, `machine_current` (s `channels_json`), `machine_history`, `test_channels`
+- [x] Repository pattern — `MachineRepository` + `HistoryRepository`
+- [x] WAL mode, aiosqlite, migrace při startu
 
-### Úkoly
+#### Simulátor (`backend/simulation/`)
+- [x] 10 stanic: `zkusobna-st01` .. `zkusobna-st10`
+- [x] `ChannelSim` — simuluje průběh testu (cykly, progress, ETA)
+- [x] `MachineSim` — orchestruje N kanálů per stanice, tick-based update
+- [x] `MachineSimulator` — implementuje `MQTTClientInterface`, async smyčka
 
-#### machine-agent
-- [ ] Windows Service wrapper (`windows-service` crate)
-- [ ] Konfigurace přes soubor `config.toml` (MQTT IP, port, machine ID, interval)
-- [ ] Robustní čtení stavu řídicí aplikace (file / TCP / named pipe)
-- [ ] MQTT publish se QoS 1
-- [ ] Automatický reconnect při výpadku sítě
-- [ ] Heartbeat zpráva každých 30 sekund
-- [ ] Logování do souboru (ne do konzole — je to service)
-- [ ] Instalátor / uninstaller service (PowerShell skript)
+#### API (`backend/api/`)
+- [x] `GET /api/machines` — seznam stanic s kanály
+- [x] `GET /api/machines/{id}/history` — historie přechodů
+- [x] `PUT /api/machines/{id}/position` — uložení pozice na mapě
+- [x] `WebSocket /ws` — real-time push (station_status + channels[])
 
-#### machine-server
-- [ ] MQTT subscriber (všechny stroje najednou)
-- [ ] SQLite databáze — migrace schématu (viz ARCHITECTURE.md)
-- [ ] REST API: `GET /api/machines` — seznam strojů a jejich aktuální stav
-- [ ] REST API: `GET /api/machines/{id}/history` — historie stavů
-- [ ] WebSocket endpoint: push aktualizace při změně stavu
-- [ ] Watchdog: pokud agent nepošle heartbeat >90s → stav `OFFLINE`
-- [ ] Servírování statického frontendu ze složky `machine-dashboard/`
-
-#### machine-dashboard
-- [ ] Mřížka strojů s LED indikátory (CSS animace)
-- [ ] Real-time aktualizace přes WebSocket (bez refreshe stránky)
-- [ ] Název stroje, poslední aktualizace, uplynulý čas v aktuálním stavu
-- [ ] Kliknutím na stroj → modal s historií stavů
-
-#### Nasazení
-- [ ] Dokumentace: instalace Mosquitto na Linux server
-- [ ] Dokumentace: instalace machine-server jako systemd service
-- [ ] Dokumentace: instalace machine-agent jako Windows Service na PLC PC
-
-### Výstup
-Dashboard dostupný na `http://<server-ip>:8080` z interní sítě
+#### Testy
+- [x] 84 testů — 100 % průchod
+- [x] Unit: modely, simulátor, MQTT interface
+- [x] Integrační: všechny API endpointy (happy path + error cases)
 
 ---
 
-## Fáze 2 — Office přístup
-**Cíl:** Dashboard dostupný z office sítě (s internetem) přes HTTPS.  
-**Závislosti na IT:** WireGuard VPN tunel, server v office síti nebo DMZ, DNS záznam, SSL certifikát
+## 🔄 Fáze 2 — MVP Frontend (AKTUÁLNÍ)
 
-### Úkoly
+**Cíl:** Dashboard zobrazující nový doménový model — stanice + kanály v reálném čase.
 
-#### Síťová infrastruktura (IT oddělení)
-- [ ] Konfigurace WireGuard tunelu: interní server ↔ office server
-- [ ] DNS záznam pro office přístup (např. `machinewatch.firma.local`)
-- [ ] SSL certifikát (interní CA nebo Let's Encrypt)
+### Zbývá udělat
 
-#### machine-bridge
-- [ ] nginx konfigurace: reverse proxy na interní server přes VPN
-- [ ] HTTPS terminace
-- [ ] Základní autentizace (HTTP Basic Auth nebo JWT login stránka)
-- [ ] Rate limiting na přihlašovací endpoint
-- [ ] Logování přístupů
+#### `frontend/js/state.js`
+- [ ] Nový typedef `MachineData` s `station_status` a `channels[]`
+- [ ] `applyStatusUpdate()` čte `wsPayload.station_status` (ne `status`)
+- [ ] `DEFAULT_POSITIONS` aktualizovat pro `zkusobna-st01..st10`
 
-#### machine-server — rozšíření
-- [ ] Uživatelské účty (admin, read-only)
-- [ ] JWT autentizace pro API a WebSocket
-- [ ] Audit log: kdo a kdy se přihlásil, kdo změnil konfiguraci
+#### `frontend/js/components.js`
+- [ ] LED mapování pro nové stavy: `ONLINE` | `DEGRADED` | `OFFLINE`
+- [ ] České labely stanic
+- [ ] Zobrazení kanálů na kartě — mini progress bary per kanál
+- [ ] Odebrat `program_name` (neexistuje)
 
-### Výstup
-Dashboard dostupný na `https://machinewatch.firma.cz` s přihlášením
+#### `frontend/js/dashboard.js`
+- [ ] Modal detail stanice — tabulka kanálů (DUT, projekt, progress, ETA)
+- [ ] Aktualizace `_onStatusUpdate` pro novou WS strukturu
+
+#### `frontend/css/`
+- [ ] Styly pro nové LED stavy (`led--online`, `led--degraded`)
+- [ ] Styly pro kanálové mini-indikátory
+- [ ] Progress bar komponenta
 
 ---
 
 ## Fáze 3 — Alerting a notifikace
+
 **Cíl:** Systém aktivně upozorní na poruchu i bez otevřeného dashboardu.
 
 ### Úkoly
-- [ ] Email notifikace při změně stavu na `FAULT`
+- [ ] Email notifikace při přechodu kanálu do `FAULT`
 - [ ] Webhook (Teams / Slack) pro týmové notifikace
 - [ ] Konfigurovatelné prahy: kolik minut ve stavu FAULT před alertem
 - [ ] Tiché hodiny (noční směna vs. denní směna)
 - [ ] Potvrzení alarmu z dashboardu (acknowledge)
-- [ ] Eskalace: pokud nikdo nepotvrdí do X minut → eskalovat
-
-### Výstup
-Technik dostane notifikaci na telefon/email bez nutnosti sledovat dashboard
 
 ---
 
-## Fáze 4 — Rozšířená diagnostika
-**Cíl:** Systém nejen zobrazuje stav, ale pomáhá diagnostikovat problémy.
+## Fáze 4 — Autentizace a přístup
+
+**Cíl:** Dashboard za přihlášením, role admin/read-only.
 
 ### Úkoly
-- [ ] Agenti reportují i systémové metriky (CPU, RAM, disk, teplota)
-- [ ] Graf dostupnosti stroje (uptime za posledních 7/30 dní)
-- [ ] Export dat do CSV/Excel (pro reporty managementu)
-- [ ] Konfigurace skupin strojů (výrobní linky, haly)
-- [ ] Zobrazení na půdorysu haly (mapa strojů)
-- [ ] Podpora pro více závodů / lokalit
-- [ ] Mobilní pohled (responzivní dashboard)
-
-### Výstup
-Plnohodnotný SCADA-lite monitoring systém
+- [ ] JWT autentizace — login endpoint, token middleware
+- [ ] Role: `admin` (zápis pozic, konfigurace), `viewer` (jen čtení)
+- [ ] Audit log přihlášení
+- [ ] HTTPS (nginx reverse proxy, certifikát)
 
 ---
 
-## Fáze 5 — Provozní vyspělost
-**Cíl:** Systém je robustní, udržovatelný a bezpečný pro produkci.
+## Fáze 5 — Reálný MQTT agent
+
+**Cíl:** Nahradit simulátor reálným agentem běžícím na stanici zkušebny.
+
+### Úkoly
+- [ ] Rozhodnout o způsobu čtení stavu testu ze stanice (soubor / TCP socket / named pipe)
+- [ ] Napsat agenta — publikuje `MQTTStatusPayload` na topic `machines/{id}/status`
+- [ ] Heartbeat každých 30 s — topic `machines/{id}/heartbeat`
+- [ ] Automatický reconnect
+- [ ] Watchdog na serveru: bez heartbeatu >90 s → `OFFLINE`
+- [ ] Swap simulátoru za reálný MQTT klient (viz `MQTTClientInterface`)
+
+---
+
+## Fáze 6 — Rozšířená diagnostika
+
+**Cíl:** Systém pomáhá reportovat a analyzovat výsledky testů.
+
+### Úkoly
+- [ ] Graf průběhu testu (cykly v čase) — Chart.js nebo D3
+- [ ] Export výsledků do CSV / Excel
+- [ ] Konfigurace stanic přes UI (počet kanálů, cílové cykly)
+- [ ] Mobilní pohled (responzivní layout pro tablet)
+- [ ] Podpora více závodů / lokalit
+
+---
+
+## Fáze 7 — Provozní vyspělost
+
+**Cíl:** Systém je produkčně robustní.
 
 ### Úkoly
 - [ ] Přechod z SQLite na PostgreSQL (migrace dat)
 - [ ] Zálohování databáze (automatizovaný skript)
-- [ ] Monitoring samotného monitorovacího systému (meta-health check)
-- [ ] Automatické aktualizace agentů (centrálně spravovaná verze)
-- [ ] Dokumentace pro administrátory
-- [ ] Dokumentace pro uživatele dashboardu
+- [ ] Docker Compose deployment (server + nginx)
+- [ ] Dokumentace pro administrátory a uživatele
 - [ ] Penetrační test / bezpečnostní audit
-- [ ] Disaster recovery plán
 
 ---
 
-## Technický dluh & budoucí možnosti (backlog)
+## Technický dluh & backlog
 
-- Podpora Linux agentů (pro non-Windows PLC PC)
 - MQTT přes TLS (mTLS mezi agenty a brokerem)
-- Grafana integrace (alternativní vizualizace)
-- OPC-UA podpora (přímé čtení z PLC bez řídicího PC)
+- OPC-UA podpora (přímé čtení z řídicí jednotky)
 - Multi-tenant (více závodů v jedné instalaci)
-- Docker Compose deployment
+- Grafana integrace jako alternativní vizualizace
 
 ---
 

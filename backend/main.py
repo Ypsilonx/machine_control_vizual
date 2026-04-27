@@ -65,9 +65,9 @@ async def _handle_status_update(
         await ws_manager.broadcast_status(payload)
     except Exception:
         logger.exception(
-            "Chyba při zpracování stavové zprávy. machine_id=%s, status=%s",
+            "Chyba při zpracování stavové zprávy. machine_id=%s, station_status=%s",
             payload.machine_id,
-            payload.status.value,
+            payload.station_status.value,
         )
 
 
@@ -134,6 +134,12 @@ def _make_lifespan(
         app.state.simulator = simulator
 
         await simulator.start()
+
+        # Počkáme na zpracování initial broadcast (stav všech stanic do DB)
+        # bez toho by první HTTP request vrátil prázdná data
+        if pending_tasks:
+            await asyncio.gather(*pending_tasks, return_exceptions=True)
+
         logger.info("=== MachineViz připraven na http://%s:%d ===", config.host, config.port)
 
         yield  # Aplikace běží

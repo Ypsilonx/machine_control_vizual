@@ -1,8 +1,8 @@
 """
 Orchestrátor simulace — MachineSimulator.
 
-Implementuje MQTTClientInterface a řídí N virtuálních strojů.
-Pravidelně volá tick() na každém stroji a výsledné payloady předává
+Implementuje MQTTClientInterface a řídí N virtuálních testovacích stanic.
+Pravidelně volá tick() na každé stanici a výsledné payloady předává
 přes callback registrovaný v rozhraní.
 
 Záměr: tato třída je drop-in náhrada za reálný MQTT klient.
@@ -18,7 +18,7 @@ import logging
 import random
 from typing import Optional
 
-from backend.core.models import MachineStatus
+from backend.core.models import StationStatus
 from backend.mqtt.interface import MQTTClientInterface
 from backend.simulation.machine_sim import MachineSim
 
@@ -29,24 +29,21 @@ from backend.simulation.machine_sim import MachineSim
 logger = logging.getLogger(__name__)
 
 # Výchozí interval mezi ticky v sekundách.
-# Kratší = rychlejší přechody (vhodné pro demo), delší = realističtější.
 DEFAULT_TICK_INTERVAL: float = 5.0
 
-# Předem definované stroje pro simulaci — realistická tovární prostředí.
-# Každý tuple: (machine_id, display_name, initial_status)
-_MACHINE_DEFINITIONS: list[tuple[str, str, MachineStatus]] = [
-    ("linkaA-pc01", "Linka A – Stanice 1",  MachineStatus.RUNNING),
-    ("linkaA-pc02", "Linka A – Stanice 2",  MachineStatus.RUNNING),
-    ("linkaA-pc03", "Linka A – Stanice 3",  MachineStatus.STOPPED),
-    ("linkaB-pc01", "Linka B – Stanice 1",  MachineStatus.RUNNING),
-    ("linkaB-pc02", "Linka B – Stanice 2",  MachineStatus.MAINTENANCE),
-    ("linkaB-pc03", "Linka B – Stanice 3",  MachineStatus.RUNNING),
-    ("hala3-pc01",  "Hala 3 – Stanice 1",   MachineStatus.FAULT),
-    ("hala3-pc02",  "Hala 3 – Stanice 2",   MachineStatus.RUNNING),
-    ("hala3-pc03",  "Hala 3 – Stanice 3",   MachineStatus.OFFLINE),
-    ("hala3-pc04",  "Hala 3 – Stanice 4",   MachineStatus.RUNNING),
-    ("sklad-pc01",  "Sklad – Stanice 1",     MachineStatus.STOPPED),
-    ("sklad-pc02",  "Sklad – Stanice 2",     MachineStatus.RUNNING),
+# Definice testovacích stanic ve zkušebně.
+# Každý tuple: (machine_id, display_name, initial_status, num_channels)
+_MACHINE_DEFINITIONS: list[tuple[str, str, StationStatus, int]] = [
+    ("zkusobna-st01", "Zkušebna – Stanice 1",  StationStatus.ONLINE,       2),
+    ("zkusobna-st02", "Zkušebna – Stanice 2",  StationStatus.ONLINE,       1),
+    ("zkusobna-st03", "Zkušebna – Stanice 3",  StationStatus.ONLINE,       3),
+    ("zkusobna-st04", "Zkušebna – Stanice 4",  StationStatus.MAINTENANCE,  2),
+    ("zkusobna-st05", "Zkušebna – Stanice 5",  StationStatus.ONLINE,       2),
+    ("zkusobna-st06", "Zkušebna – Stanice 6",  StationStatus.OFFLINE,      1),
+    ("zkusobna-st07", "Zkušebna – Stanice 7",  StationStatus.ONLINE,       3),
+    ("zkusobna-st08", "Zkušebna – Stanice 8",  StationStatus.ONLINE,       1),
+    ("zkusobna-st09", "Zkušebna – Stanice 9",  StationStatus.ONLINE,       2),
+    ("zkusobna-st10", "Zkušebna – Stanice 10", StationStatus.ONLINE,       3),
 ]
 
 # =============================================================================
@@ -90,18 +87,19 @@ class MachineSimulator(MQTTClientInterface):
         self._running = False
         self._tick_task: Optional[asyncio.Task] = None  # type: ignore[type-arg]
 
-        # Inicializace strojů — každý dostane vlastní RNG odvozený od hlavního
+        # Inicializace stanic — každá dostane vlastní RNG odvozený od hlavního
         self._machines: dict[str, MachineSim] = {}
-        for machine_id, display_name, initial_status in _MACHINE_DEFINITIONS:
+        for machine_id, display_name, initial_status, num_channels in _MACHINE_DEFINITIONS:
             machine_seed = self._rng.randint(0, 2**32 - 1)
             self._machines[machine_id] = MachineSim(
                 machine_id=machine_id,
                 display_name=display_name,
+                num_channels=num_channels,
                 initial_status=initial_status,
                 rng=random.Random(machine_seed),
             )
 
-        logger.info("Simulátor inicializován: %d strojů", len(self._machines))
+        logger.info("Simulátor inicializován: %d stanic", len(self._machines))
 
     # -------------------------------------------------------------------------
     # MQTTClientInterface — povinné metody
@@ -184,18 +182,17 @@ class MachineSimulator(MQTTClientInterface):
     def force_machine_status(
         self,
         machine_id: str,
-        new_status: MachineStatus,
+        new_status: StationStatus,
         note: Optional[str] = None,
     ) -> bool:
         """
-        Vynutí okamžitou změnu stavu konkrétního stroje.
+        Vynutí okamžitou změnu stavu konkrétní stanice.
 
-        Slouží pro reset FAULT stavu operátorem přes API a pro
-        manuální testování přechodů v dashboardu.
+        Slouží pro manuální testování přechodů a nastavení MAINTENANCE.
 
         Args:
-            machine_id: ID stroje který má změnit stav.
-            new_status: Cílový stav.
+            machine_id: ID stanice která má změnit stav.
+            new_status: Cílový stav stanice.
             note: Volitelná poznámka (zobrazí se v dashboardu).
 
         Returns:

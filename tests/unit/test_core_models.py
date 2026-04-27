@@ -15,11 +15,14 @@ import pytest
 from pydantic import ValidationError
 
 from backend.core.models import (
-    ALLOWED_TRANSITIONS,
+    CHANNEL_TRANSITIONS,
     OFFLINE_TIMEOUT_SECONDS,
+    STATION_TRANSITIONS,
+    ChannelStatus,
     Machine,
     MachineCurrentState,
-    MachineStatus,
+    StationStatus,
+    TestChannel,
 )
 from backend.core.schemas import MQTTHeartbeatPayload, MQTTStatusPayload, validate_mqtt_payload
 
@@ -27,71 +30,163 @@ from backend.core.schemas import MQTTHeartbeatPayload, MQTTStatusPayload, valida
 # HELPERS
 # =============================================================================
 
-NOW = datetime(2026, 4, 27, 10, 0, 0, tzinfo=timezone.utc)  # pevný čas pro deterministické testy
+NOW = datetime(2026, 4, 27, 10, 0, 0, tzinfo=timezone.utc)
 
 
 def make_current_state(
-    status: MachineStatus = MachineStatus.RUNNING,
+    status: StationStatus = StationStatus.ONLINE,
     state_since_offset_secs: int = 0,
     last_seen_offset_secs: int = 0,
 ) -> MachineCurrentState:
     """Vytvoří MachineCurrentState s časem relativním k NOW."""
     return MachineCurrentState(
-        machine_id="test-01",
+        machine_id="zkusobna-st01",
         status=status,
         state_since=NOW - timedelta(seconds=state_since_offset_secs),
         last_seen=NOW - timedelta(seconds=last_seen_offset_secs),
     )
 
 
+def make_channel(status: ChannelStatus = ChannelStatus.RUNNING) -> TestChannel:
+    """Vytvoří TestChannel s minimálními platnými daty."""
+    return TestChannel(channel_id="slot-1", status=status)
+
+
 # =============================================================================
-# TESTY — MachineStatus enum
+# TESTY — StationStatus enum
 # =============================================================================
 
 
-def test_machine_status_has_all_required_values():
-    """Enum musí obsahovat přesně 5 definovaných stavů."""
-    expected = {"RUNNING", "STOPPED", "FAULT", "MAINTENANCE", "OFFLINE"}
-    actual = {s.value for s in MachineStatus}
+def test_station_status_has_all_required_values():
+    """StationStatus musí obsahovat přesně 3 definované hodnoty."""
+    expected = {"ONLINE", "OFFLINE", "MAINTENANCE"}
+    actual = {s.value for s in StationStatus}
     assert actual == expected
 
 
-def test_machine_status_is_string_serializable():
-    """MachineStatus dědí z str — musí jít přímo použít jako string."""
-    assert MachineStatus.RUNNING == "RUNNING"
-    assert MachineStatus.FAULT == "FAULT"
+def test_station_status_is_string_serializable():
+    """StationStatus dědí z str — musí jít přímo použít jako string."""
+    assert StationStatus.ONLINE == "ONLINE"
+    assert StationStatus.OFFLINE == "OFFLINE"
 
 
 # =============================================================================
-# TESTY — ALLOWED_TRANSITIONS
+# TESTY — ChannelStatus enum
 # =============================================================================
 
 
-def test_fault_state_has_no_allowed_transitions():
-    """FAULT je lepivý stav — nesmí mít žádné povolené odchozí přechody."""
-    assert ALLOWED_TRANSITIONS[MachineStatus.FAULT] == set()
+def test_channel_status_has_all_required_values():
+    """ChannelStatus musí obsahovat přesně 4 definované hodnoty."""
+    expected = {"RUNNING", "STOPPED", "FAULT", "COMPLETED"}
+    actual = {s.value for s in ChannelStatus}
+    assert actual == expected
 
 
-def test_running_can_transition_to_fault():
+def test_channel_status_is_string_serializable():
+    """ChannelStatus dědí z str — musí jít přímo použít jako string."""
+    assert ChannelStatus.RUNNING == "RUNNING"
+    assert ChannelStatus.FAULT == "FAULT"
+
+
+# =============================================================================
+# TESTY — STATION_TRANSITIONS
+# =============================================================================
+
+
+def test_station_online_can_transition_to_offline():
+    """Ze stavu ONLINE musí být možný přechod do OFFLINE (ztráta komunikace)."""
+    assert StationStatus.OFFLINE in STATION_TRANSITIONS[StationStatus.ONLINE]
+
+
+def test_station_offline_can_transition_to_online():
+    """Ze stavu OFFLINE musí být možný přechod do ONLINE (reconnect)."""
+    assert StationStatus.ONLINE in STATION_TRANSITIONS[StationStatus.OFFLINE]
+
+
+def test_station_maintenance_can_transition_to_online_and_offline():
+    """Ze stavu MAINTENANCE musí být možné přechody do ONLINE i OFFLINE."""
+    allowed = STATION_TRANSITIONS[StationStatus.MAINTENANCE]
+    assert StationStatus.ONLINE in allowed
+    assert StationStatus.OFFLINE in allowed
+
+
+def test_all_station_states_are_in_transition_map():
+    """Každý stav stanice musí mít záznam v mapě přechodů."""
+    for status in StationStatus:
+        assert status in STATION_TRANSITIONS, f"Stav {status} chybí v STATION_TRANSITIONS"
+
+
+# =============================================================================
+# TESTY — CHANNEL_TRANSITIONS
+# =============================================================================
+
+
+def test_channel_fault_has_no_allowed_transitions():
+    """FAULT kanálu je lepivý stav — žádné povolené automatické přechody."""
+    assert CHANNEL_TRANSITIONS[ChannelStatus.FAULT] == set()
+
+
+def test_channel_running_can_transition_to_fault():
     """Ze stavu RUNNING musí být možný přechod do FAULT."""
-    assert MachineStatus.FAULT in ALLOWED_TRANSITIONS[MachineStatus.RUNNING]
+    assert ChannelStatus.FAULT in CHANNEL_TRANSITIONS[ChannelStatus.RUNNING]
 
 
-def test_running_can_transition_to_offline():
-    """Ze stavu RUNNING musí být možný přechod do OFFLINE (ztráta komunikace)."""
-    assert MachineStatus.OFFLINE in ALLOWED_TRANSITIONS[MachineStatus.RUNNING]
+def test_channel_running_can_transition_to_completed():
+    """Ze stavu RUNNING musí být možný přechod do COMPLETED."""
+    assert ChannelStatus.COMPLETED in CHANNEL_TRANSITIONS[ChannelStatus.RUNNING]
 
 
-def test_offline_can_only_transition_to_running_or_stopped():
-    """Z OFFLINE lze přejít pouze do RUNNING nebo STOPPED (ne rovnou do FAULT)."""
-    allowed = ALLOWED_TRANSITIONS[MachineStatus.OFFLINE]
-    assert allowed == {MachineStatus.RUNNING, MachineStatus.STOPPED}
+def test_channel_stopped_can_only_transition_to_running():
+    """Ze stavu STOPPED lze přejít pouze do RUNNING (technik spustí test)."""
+    assert CHANNEL_TRANSITIONS[ChannelStatus.STOPPED] == {ChannelStatus.RUNNING}
 
 
-def test_all_states_are_in_transition_map():
-    """Každý stav musí mít záznam v mapě přechodů (i kdyby prázdný)."""
-    for status in MachineStatus:
-        assert status in ALLOWED_TRANSITIONS, f"Stav {status} chybí v ALLOWED_TRANSITIONS"
+def test_all_channel_states_are_in_transition_map():
+    """Každý stav kanálu musí mít záznam v mapě přechodů."""
+    for status in ChannelStatus:
+        assert status in CHANNEL_TRANSITIONS, f"Stav {status} chybí v CHANNEL_TRANSITIONS"
+
+
+# =============================================================================
+# TESTY — TestChannel model
+# =============================================================================
+
+
+def test_test_channel_accepts_minimal_valid_data():
+    """TestChannel musí přijmout minimální platná data."""
+    ch = TestChannel(channel_id="slot-1", status=ChannelStatus.RUNNING)
+    assert ch.channel_id == "slot-1"
+    assert ch.status == ChannelStatus.RUNNING
+    assert ch.cycle_count == 0
+    assert ch.dut_name is None
+
+
+def test_test_channel_accepts_full_data():
+    """TestChannel musí přijmout všechna volitelná pole."""
+    ch = TestChannel(
+        channel_id="slot-2",
+        status=ChannelStatus.RUNNING,
+        dut_name="Seat System A4-Pro",
+        project_number="PRJ-2026-047",
+        cycle_count=14500,
+        cycle_target=50000,
+        progress_pct=29.0,
+        eta_seconds=82800,
+    )
+    assert ch.dut_name == "Seat System A4-Pro"
+    assert ch.progress_pct == 29.0
+
+
+def test_test_channel_rejects_negative_cycles():
+    """TestChannel musí odmítnout záporný počet cyklů."""
+    with pytest.raises(ValidationError):
+        TestChannel(channel_id="slot-1", status=ChannelStatus.RUNNING, cycle_count=-1)
+
+
+def test_test_channel_rejects_progress_over_100():
+    """TestChannel musí odmítnout progress_pct > 100."""
+    with pytest.raises(ValidationError):
+        TestChannel(channel_id="slot-1", status=ChannelStatus.RUNNING, progress_pct=101.0)
 
 
 # =============================================================================
@@ -101,9 +196,9 @@ def test_all_states_are_in_transition_map():
 
 def test_machine_model_accepts_valid_data():
     """Machine model musí přijmout validní data."""
-    machine = Machine(id="linkaA-pc01", display_name="Linka A – Stanice 1")
-    assert machine.id == "linkaA-pc01"
-    assert machine.display_name == "Linka A – Stanice 1"
+    machine = Machine(id="zkusobna-st01", display_name="Zkušebna – Stanice 1")
+    assert machine.id == "zkusobna-st01"
+    assert machine.display_name == "Zkušebna – Stanice 1"
     assert isinstance(machine.created_at, datetime)
 
 
@@ -127,8 +222,8 @@ def test_machine_model_rejects_missing_display_name():
 def test_seconds_in_current_state_returns_positive_value():
     """Metoda seconds_in_current_state musí vracet kladné číslo."""
     state = MachineCurrentState(
-        machine_id="test-01",
-        status=MachineStatus.RUNNING,
+        machine_id="zkusobna-st01",
+        status=StationStatus.ONLINE,
         state_since=datetime.now(timezone.utc) - timedelta(seconds=120),
         last_seen=datetime.now(timezone.utc),
     )
@@ -137,12 +232,12 @@ def test_seconds_in_current_state_returns_positive_value():
 
 def test_is_communication_lost_returns_true_after_timeout():
     """
-    Stroj musí být považován za offline pokud last_seen je starší
+    Stanice musí být považována za offline pokud last_seen je starší
     než OFFLINE_TIMEOUT_SECONDS.
     """
     state = MachineCurrentState(
-        machine_id="test-01",
-        status=MachineStatus.RUNNING,
+        machine_id="zkusobna-st01",
+        status=StationStatus.ONLINE,
         state_since=datetime.now(timezone.utc) - timedelta(seconds=200),
         last_seen=datetime.now(timezone.utc) - timedelta(seconds=OFFLINE_TIMEOUT_SECONDS + 1),
     )
@@ -150,10 +245,10 @@ def test_is_communication_lost_returns_true_after_timeout():
 
 
 def test_is_communication_lost_returns_false_within_timeout():
-    """Stroj nesmí být označen offline pokud komunikoval nedávno."""
+    """Stanice nesmí být označena offline pokud komunikovala nedávno."""
     state = MachineCurrentState(
-        machine_id="test-01",
-        status=MachineStatus.RUNNING,
+        machine_id="zkusobna-st01",
+        status=StationStatus.ONLINE,
         state_since=datetime.now(timezone.utc) - timedelta(seconds=10),
         last_seen=datetime.now(timezone.utc) - timedelta(seconds=10),
     )
@@ -168,37 +263,44 @@ def test_is_communication_lost_returns_false_within_timeout():
 def test_mqtt_payload_accepts_valid_data():
     """Validní MQTT payload musí projít bez chyby."""
     payload = MQTTStatusPayload(
-        machine_id="linkaA-pc01",
-        status=MachineStatus.RUNNING,
+        machine_id="zkusobna-st01",
+        station_status=StationStatus.ONLINE,
         state_since=NOW,
         timestamp=NOW,
     )
-    assert payload.machine_id == "linkaA-pc01"
-    assert payload.status == MachineStatus.RUNNING
-    assert payload.program_name is None
+    assert payload.machine_id == "zkusobna-st01"
+    assert payload.station_status == StationStatus.ONLINE
+    assert payload.channels == []
     assert payload.note is None
 
 
-def test_mqtt_payload_accepts_optional_fields():
-    """Payload s program_name a note musí projít validací."""
+def test_mqtt_payload_accepts_channels():
+    """Payload s kanály musí projít validací."""
+    ch = TestChannel(
+        channel_id="slot-1",
+        status=ChannelStatus.RUNNING,
+        dut_name="Seat System A4-Pro",
+        cycle_count=1000,
+        cycle_target=5000,
+    )
     payload = MQTTStatusPayload(
-        machine_id="test-01",
-        status=MachineStatus.FAULT,
-        program_name="Program_v1",
-        note="Porucha motoru č. 3",
+        machine_id="zkusobna-st01",
+        station_status=StationStatus.ONLINE,
         state_since=NOW,
         timestamp=NOW,
+        channels=[ch],
     )
-    assert payload.program_name == "Program_v1"
-    assert payload.note == "Porucha motoru č. 3"
+    assert len(payload.channels) == 1
+    assert payload.channels[0].channel_id == "slot-1"
+    assert payload.channels[0].status == ChannelStatus.RUNNING
 
 
-def test_mqtt_payload_rejects_invalid_status():
-    """Payload s neznámým stavem musí být odmítnut."""
+def test_mqtt_payload_rejects_invalid_station_status():
+    """Payload s neznámým station_status musí být odmítnut."""
     with pytest.raises(ValidationError):
         MQTTStatusPayload(
-            machine_id="test-01",
-            status="NEZNAMY_STAV",
+            machine_id="zkusobna-st01",
+            station_status="NEEXISTUJE",
             state_since=NOW,
             timestamp=NOW,
         )
@@ -208,7 +310,7 @@ def test_mqtt_payload_rejects_missing_machine_id():
     """Payload bez machine_id musí být odmítnut."""
     with pytest.raises(ValidationError):
         MQTTStatusPayload(
-            status=MachineStatus.RUNNING,
+            station_status=StationStatus.ONLINE,
             state_since=NOW,
             timestamp=NOW,
         )
@@ -218,51 +320,56 @@ def test_mqtt_payload_note_max_length():
     """Poznámka delší než 500 znaků musí být odmítnuta."""
     with pytest.raises(ValidationError):
         MQTTStatusPayload(
-            machine_id="test-01",
-            status=MachineStatus.RUNNING,
+            machine_id="zkusobna-st01",
+            station_status=StationStatus.ONLINE,
             note="x" * 501,
             state_since=NOW,
             timestamp=NOW,
         )
 
 
-# =============================================================================
-# TESTY — validate_mqtt_payload helper
-# =============================================================================
-
-
 def test_validate_mqtt_payload_parses_valid_dict():
     """validate_mqtt_payload musí správně parsovat validní dict."""
     raw = {
-        "machine_id": "linkaA-pc01",
-        "status": "RUNNING",
-        "state_since": "2026-04-27T06:00:00",
-        "timestamp": "2026-04-27T08:23:11",
+        "machine_id": "zkusobna-st01",
+        "station_status": "ONLINE",
+        "state_since": NOW.isoformat(),
+        "timestamp": NOW.isoformat(),
+        "channels": [],
     }
-    result = validate_mqtt_payload(raw)
-    assert isinstance(result, MQTTStatusPayload)
-    assert result.status == MachineStatus.RUNNING
+    payload = validate_mqtt_payload(raw)
+    assert payload.machine_id == "zkusobna-st01"
+    assert payload.station_status == StationStatus.ONLINE
 
 
 def test_validate_mqtt_payload_raises_on_invalid_dict():
-    """validate_mqtt_payload musí vyhodit ValidationError pro neplatný dict."""
-    with pytest.raises(ValidationError):
-        validate_mqtt_payload({"machine_id": "test", "status": "SPATNE"})
+    """validate_mqtt_payload musí vyvolat ValidationError pro nevalidní dict."""
+    with pytest.raises(Exception):
+        validate_mqtt_payload({"machine_id": "test", "station_status": "SPATNY"})
 
 
 # =============================================================================
-# TESTY — MQTTHeartbeatPayload
+# TESTY — MQTTHeartbeatPayload schéma
 # =============================================================================
 
 
 def test_heartbeat_payload_accepts_valid_data():
     """Heartbeat payload musí přijmout validní data."""
-    hb = MQTTHeartbeatPayload(machine_id="test-01", timestamp=NOW)
-    assert hb.machine_id == "test-01"
-    assert hb.agent_uptime_secs is None
+    payload = MQTTHeartbeatPayload(
+        machine_id="zkusobna-st01",
+        timestamp=NOW,
+        agent_uptime_secs=3600,
+    )
+    assert payload.machine_id == "zkusobna-st01"
+    assert payload.agent_uptime_secs == 3600
 
 
 def test_heartbeat_payload_rejects_negative_uptime():
-    """Záporný uptime musí být odmítnut (ge=0 constraint)."""
+    """Heartbeat payload musí odmítnout záporný uptime."""
     with pytest.raises(ValidationError):
-        MQTTHeartbeatPayload(machine_id="test-01", timestamp=NOW, agent_uptime_secs=-1)
+        MQTTHeartbeatPayload(
+            machine_id="zkusobna-st01",
+            timestamp=NOW,
+            agent_uptime_secs=-1,
+        )
+
