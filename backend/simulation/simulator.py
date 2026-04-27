@@ -169,6 +169,18 @@ class MachineSimulator(MQTTClientInterface):
         """
         return list(self._machines.keys())
 
+    def get_machine_display_names(self) -> dict[str, str]:
+        """
+        Vrátí mapping machine_id → display_name pro všechny stroje.
+
+        Používá se při startu aplikace pro pre-registraci strojů v databázi,
+        aby dashboard nebyl prázdný před prvním tickem simulátoru.
+
+        Returns:
+            Dict {machine_id: display_name}.
+        """
+        return {mid: m.display_name for mid, m in self._machines.items()}
+
     def force_machine_status(
         self,
         machine_id: str,

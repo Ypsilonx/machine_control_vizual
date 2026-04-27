@@ -6,6 +6,20 @@
 
 ---
 
+## Pracovní pravidla — POVINNÉ pro Copilota
+
+- **Krok za krokem.** Nikdy nepřeskakuj fáze. Každý krok musí být hotov a otestován,
+  než začne další.
+- **Žádné vymýšlení bez souhlasu.** Nevytváří se žádný kód, soubor ani feature,
+  které uživatel explicitně neschválil.
+- **Vždy nejdřív vysvětli, pak dělej.** Před každou implementací popiš co a proč —
+  uživatel musí souhlasit.
+- **Po každém kroku = ověření.** Spusť server / testy / zobraz výstup, aby uživatel
+  viděl že věc funguje, než půjdeme dál.
+- **Jeden commit = jeden logický celek.** Nepushuj rozestavěný kód.
+
+---
+
 ## Architecture — pevná pravidla
 
 - **GUI a backend jsou přísně odděleny.** Frontend komunikuje výhradně přes REST API a WebSocket.
