@@ -1,0 +1,1 @@
+"""Kořenový balíček testů."""

@@ -1,0 +1,24 @@
+# MachineViz — závislosti backendu
+# Instalace: pip install -r requirements.txt
+
+# Web framework
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+
+# Validace dat
+pydantic==2.10.3
+
+# Databáze
+aiosqlite==0.20.0
+
+# MQTT (pro budoucí reálný klient — simulátor ho nepotřebuje)
+# paho-mqtt==2.1.0
+
+# Testy
+pytest==8.3.4
+pytest-asyncio==0.24.0
+pytest-cov==6.0.0
+httpx==0.28.1          # FastAPI TestClient async podpora
+
+# Vývojové nástroje
+python-dotenv==1.0.1   # načítání .env souboru
