@@ -8,17 +8,26 @@
     /* -------------------------------------------------------------------------
        Stavy strojů — barvy a glow efekty
        ------------------------------------------------------------------------- */
-    --state-running:     #00e676;
-    --state-stopped:     #90a4ae;
-    --state-fault:       #ff1744;
-    --state-maintenance: #ffab00;
-    --state-offline:     #455a64;
+    /* Stavy stanic — ONLINE | OFFLINE | MAINTENANCE */
+    --state-online:      #00e676;   /* zelená  — stanice komunikuje */
+    --state-running:     #00e676;   /* alias pro zpětnou kompatibilitu */
+    --state-stopped:     #90a4ae;   /* šedá    — zastaven */
+    --state-fault:       #ff1744;   /* červená — porucha kanálu */
+    --state-maintenance: #ffab00;   /* žlutá   — údržba */
+    --state-offline:     #455a64;   /* tmavá   — nedostupný */
 
+    --glow-online:       0 0 10px #00e676aa, 0 0 22px #00e67640;
     --glow-running:      0 0 10px #00e676aa, 0 0 22px #00e67640;
     --glow-fault:        0 0 10px #ff1744aa, 0 0 22px #ff174440;
     --glow-maintenance:  0 0 10px #ffab00aa, 0 0 22px #ffab0040;
     --glow-stopped:      0 0 6px  #90a4ae55;
     --glow-offline:      none;
+
+    /* Kanálové stavy — RUNNING | STOPPED | FAULT | COMPLETED */
+    --channel-running:   #00e676;   /* zelená  — test probíhá */
+    --channel-stopped:   #90a4ae;   /* šedá    — pozastaven */
+    --channel-fault:     #ff1744;   /* červená — chyba testu */
+    --channel-completed: #448aff;   /* modrá   — test dokončen */
 
     /* -------------------------------------------------------------------------
        Pozadí — vrstvená hierarchie tmavých ploch
@@ -75,7 +84,7 @@
        Strojová karta — rozměry
        ------------------------------------------------------------------------- */
     --card-width:   160px;
-    --card-height:  90px;
+    --card-height:  150px;   /* zvětšeno pro zobrazení kanálů */
     --led-size:     12px;
 
     /* -------------------------------------------------------------------------

@@ -6,27 +6,34 @@
  */
 
 /**
- * Mapování stavu stroje na CSS třídu LED indikátoru.
+ * Mapování stavu stanice na CSS třídu LED indikátoru.
  * @type {Object.<string, string>}
  */
 const STATE_TO_LED = {
-    RUNNING:     'led--running',
-    STOPPED:     'led--stopped',
-    FAULT:       'led--fault',
-    MAINTENANCE: 'led--maintenance',
+    ONLINE:      'led--online',
     OFFLINE:     'led--offline',
+    MAINTENANCE: 'led--maintenance',
 };
 
 /**
- * Mapování stavu na čitelný český popis.
+ * Mapování stavu stanice na čitelný český popis.
  * @type {Object.<string, string>}
  */
 const STATE_LABELS = {
-    RUNNING:     'Vyrábí',
-    STOPPED:     'Zastaven',
-    FAULT:       'Porucha',
-    MAINTENANCE: 'Údržba',
+    ONLINE:      'Online',
     OFFLINE:     'Offline',
+    MAINTENANCE: 'Údržba',
+};
+
+/**
+ * Mapování stavu kanálu na čitelný český popis.
+ * @type {Object.<string, string>}
+ */
+const CHANNEL_LABELS = {
+    RUNNING:   'Probíhá',
+    STOPPED:   'Zastaven',
+    FAULT:     'Porucha',
+    COMPLETED: 'Dokončen',
 };
 
 // -------------------------------------------------------------------------
@@ -43,7 +50,11 @@ export function createMachineCard(machine) {
     const card = document.createElement('div');
     card.className = 'machine-card';
     card.dataset.machineId = machine.id;
-    card.dataset.state = machine.state ?? 'OFFLINE';
+
+    const status = machine.station_status ?? 'OFFLINE';
+    const hasFault = (machine.channels ?? []).some(ch => ch.status === 'FAULT');
+    card.dataset.state = status;
+    if (hasFault) card.classList.add('has-fault');
 
     // Pozice na mapě
     card.style.left = `${machine.pos_x ?? 50}%`;
@@ -53,7 +64,7 @@ export function createMachineCard(machine) {
     // Přístupnost
     card.setAttribute('role', 'button');
     card.setAttribute('tabindex', '0');
-    card.setAttribute('aria-label', `${machine.display_name}, stav: ${STATE_LABELS[machine.state] ?? machine.state}`);
+    card.setAttribute('aria-label', `${machine.display_name}, stav: ${STATE_LABELS[status] ?? status}`);
 
     card.appendChild(_buildDragHint());
     card.appendChild(_buildHeader(machine));
@@ -71,28 +82,34 @@ export function createMachineCard(machine) {
  * @returns {void}
  */
 export function updateMachineCard(card, machine) {
-    const state = machine.state ?? 'OFFLINE';
-    card.dataset.state = state;
-    card.setAttribute('aria-label', `${machine.display_name}, stav: ${STATE_LABELS[state] ?? state}`);
+    const status = machine.station_status ?? 'OFFLINE';
+    const hasFault = (machine.channels ?? []).some(ch => ch.status === 'FAULT');
+
+    card.dataset.state = status;
+    card.classList.toggle('has-fault', hasFault);
+    card.setAttribute('aria-label', `${machine.display_name}, stav: ${STATE_LABELS[status] ?? status}`);
 
     // LED
     const led = card.querySelector('.led');
     if (led) {
-        led.className = `led ${STATE_TO_LED[state] ?? 'led--offline'}`;
-        led.setAttribute('aria-label', STATE_LABELS[state] ?? state);
+        led.className = `led ${STATE_TO_LED[status] ?? 'led--offline'}`;
+        led.setAttribute('aria-label', STATE_LABELS[status] ?? status);
     }
 
     // Stav text
     const stateEl = card.querySelector('.machine-card__state');
     if (stateEl) {
-        stateEl.className = `machine-card__state machine-card__state--${state.toLowerCase()}`;
-        stateEl.textContent = STATE_LABELS[state] ?? state;
+        stateEl.className = `machine-card__state machine-card__state--${status.toLowerCase()}`;
+        stateEl.textContent = STATE_LABELS[status] ?? status;
     }
 
-    // Program
-    const programEl = card.querySelector('.machine-card__program');
-    if (programEl) {
-        programEl.textContent = machine.program_name ?? '';
+    // Kanálové indikátory — přestavit při každé aktualizaci
+    const existing = card.querySelector('.machine-card__channels');
+    if (existing) existing.remove();
+    const channelEl = _buildChannelIndicators(machine);
+    if (channelEl) {
+        const footer = card.querySelector('.machine-card__footer');
+        if (footer) footer.appendChild(channelEl);
     }
 }
 
@@ -123,9 +140,9 @@ function _buildHeader(machine) {
     name.textContent = machine.display_name;
 
     const led = document.createElement('div');
-    const state = machine.state ?? 'OFFLINE';
-    led.className = `led ${STATE_TO_LED[state] ?? 'led--offline'}`;
-    led.setAttribute('aria-label', STATE_LABELS[state] ?? state);
+    const status = machine.station_status ?? 'OFFLINE';
+    led.className = `led ${STATE_TO_LED[status] ?? 'led--offline'}`;
+    led.setAttribute('aria-label', STATE_LABELS[status] ?? status);
 
     header.appendChild(name);
     header.appendChild(led);
@@ -140,60 +157,196 @@ function _buildFooter(machine) {
     const footer = document.createElement('div');
     footer.className = 'machine-card__footer';
 
-    const state = machine.state ?? 'OFFLINE';
+    const status = machine.station_status ?? 'OFFLINE';
 
     const stateEl = document.createElement('span');
-    stateEl.className = `machine-card__state machine-card__state--${state.toLowerCase()}`;
-    stateEl.textContent = STATE_LABELS[state] ?? state;
-
-    const programEl = document.createElement('span');
-    programEl.className = 'machine-card__program';
-    programEl.textContent = machine.program_name ?? '';
-
+    stateEl.className = `machine-card__state machine-card__state--${status.toLowerCase()}`;
+    stateEl.textContent = STATE_LABELS[status] ?? status;
     footer.appendChild(stateEl);
-    footer.appendChild(programEl);
+
+    const channelEl = _buildChannelIndicators(machine);
+    if (channelEl) footer.appendChild(channelEl);
+
     return footer;
 }
 
+/**
+ * Vytvoří mini indikátory kanálů — tečka + název DUT + progress bar.
+ *
+ * @param {import('./state.js').MachineData} machine
+ * @returns {HTMLElement|null} Kontejner s kanály nebo null pokud nejsou žádné kanály.
+ */
+function _buildChannelIndicators(machine) {
+    const channels = machine.channels ?? [];
+    if (channels.length === 0) return null;
+
+    const container = document.createElement('div');
+    container.className = 'machine-card__channels';
+
+    for (const ch of channels) {
+        const row = document.createElement('div');
+        row.className = 'channel-row';
+
+        const dot = document.createElement('div');
+        dot.className = `channel-dot channel-dot--${ch.status.toLowerCase()}`;
+
+        const label = document.createElement('span');
+        label.className = 'channel-row__name';
+        label.textContent = ch.dut_name ?? ch.channel_id;
+
+        const progressWrap = document.createElement('div');
+        progressWrap.className = 'channel-progress';
+        const bar = document.createElement('div');
+        bar.className = `channel-progress__bar channel-progress__bar--${ch.status.toLowerCase()}`;
+        bar.style.width = `${ch.progress_pct ?? 0}%`;
+        progressWrap.appendChild(bar);
+
+        row.appendChild(dot);
+        row.appendChild(label);
+        row.appendChild(progressWrap);
+        container.appendChild(row);
+    }
+
+    return container;
+}
+
 // -------------------------------------------------------------------------
-// FAULT Modal
+// Detail Modal — stanice s tabulkou kanálů
 // -------------------------------------------------------------------------
 
 /**
- * Zobrazí modal pro reset FAULT stavu stroje.
+ * Zobrazí detail modal stanice s tabulkou testovacích kanálů.
  *
- * @param {import('./state.js').MachineData} machine - Stroj ve stavu FAULT.
- * @param {function(): void} onConfirm - Callback při potvrzení resetu.
+ * @param {import('./state.js').MachineData} machine - Data stanice.
  * @returns {void}
  */
-export function showFaultModal(machine, onConfirm) {
-    const overlay = document.getElementById('modal-overlay');
-    const title   = document.getElementById('modal-title');
-    const body    = document.getElementById('modal-body');
-    const btnConfirm = document.getElementById('modal-confirm');
-    const btnCancel  = document.getElementById('modal-cancel');
+export function showDetailModal(machine) {
+    const overlay  = document.getElementById('modal-overlay');
+    const title    = document.getElementById('modal-title');
+    const statusEl = document.getElementById('modal-status');
+    const channels = document.getElementById('modal-channels');
+    const btnClose = document.getElementById('modal-close');
 
-    if (!overlay || !title || !body || !btnConfirm || !btnCancel) return;
+    if (!overlay || !title || !channels) return;
 
-    title.textContent = `Porucha: ${machine.display_name}`;
-    body.textContent  = machine.note
-        ? `Hlášení: ${machine.note}\n\nChceš resetovat stroj do stavu ZASTAVEN?`
-        : 'Stroj hlásí poruchu. Chceš ho resetovat do stavu ZASTAVEN?';
+    title.textContent = machine.display_name;
 
-    // Klonování tlačítka odstraní staré event listenery
-    const newConfirm = btnConfirm.cloneNode(true);
-    btnConfirm.replaceWith(newConfirm);
-    const newCancel = btnCancel.cloneNode(true);
-    btnCancel.replaceWith(newCancel);
+    if (statusEl) {
+        const st = machine.station_status ?? 'OFFLINE';
+        statusEl.textContent = STATE_LABELS[st] ?? st;
+        statusEl.className = `modal__status modal__status--${st.toLowerCase()}`;
+    }
 
-    newConfirm.addEventListener('click', () => {
-        hideModal();
-        onConfirm();
-    });
-    newCancel.addEventListener('click', hideModal);
+    // Vybudovat tabulku kanálů přes DOM API (bez innerHTML — XSS prevence)
+    while (channels.firstChild) channels.removeChild(channels.firstChild);
+    const channelList = machine.channels ?? [];
+    if (channelList.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'modal__empty';
+        empty.textContent = 'Tato stanice nemá žádné aktivní kanály.';
+        channels.appendChild(empty);
+    } else {
+        channels.appendChild(_buildChannelTable(channelList));
+    }
+
+    // Tlačítko zavřít — klonovací trik odstraňuje staré listenery
+    if (btnClose) {
+        const fresh = btnClose.cloneNode(true);
+        btnClose.replaceWith(fresh);
+        fresh.addEventListener('click', hideModal);
+    }
 
     overlay.classList.add('visible');
-    newConfirm.focus();
+}
+
+/**
+ * Postaví tabulku kanálů pro modal.
+ *
+ * @param {import('./state.js').ChannelData[]} channelList
+ * @returns {HTMLTableElement}
+ */
+function _buildChannelTable(channelList) {
+    const table = document.createElement('table');
+    table.className = 'channel-table';
+
+    // Hlavička
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const label of ['Stav', 'DUT', 'Projekt', 'Progress', 'ETA']) {
+        const th = document.createElement('th');
+        th.textContent = label;
+        headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    // Tělo
+    const tbody = document.createElement('tbody');
+    for (const ch of channelList) {
+        const row = document.createElement('tr');
+
+        // Stav — barevný badge
+        const tdStatus = document.createElement('td');
+        const badge = document.createElement('span');
+        badge.className = `channel-badge channel-badge--${ch.status.toLowerCase()}`;
+        badge.textContent = CHANNEL_LABELS[ch.status] ?? ch.status;
+        tdStatus.appendChild(badge);
+
+        // DUT název
+        const tdDut = document.createElement('td');
+        tdDut.textContent = ch.dut_name ?? '—';
+
+        // Číslo projektu
+        const tdProject = document.createElement('td');
+        tdProject.textContent = ch.project_number ?? '—';
+
+        // Progress s vizuálním barem
+        const tdProgress = document.createElement('td');
+        if (ch.progress_pct != null) {
+            const cell = document.createElement('div');
+            cell.className = 'progress-cell';
+            const track = document.createElement('div');
+            track.className = 'progress-cell__track';
+            const fill = document.createElement('div');
+            fill.className = `progress-cell__fill progress-cell__fill--${ch.status.toLowerCase()}`;
+            fill.style.width = `${ch.progress_pct}%`;
+            track.appendChild(fill);
+            const pct = document.createElement('span');
+            pct.textContent = `${ch.progress_pct.toFixed(0)}\u00a0%`;
+            cell.appendChild(track);
+            cell.appendChild(pct);
+            tdProgress.appendChild(cell);
+        } else {
+            tdProgress.textContent = '—';
+        }
+
+        // ETA
+        const tdEta = document.createElement('td');
+        tdEta.textContent = ch.eta_seconds != null ? _formatEta(ch.eta_seconds) : '—';
+
+        row.appendChild(tdStatus);
+        row.appendChild(tdDut);
+        row.appendChild(tdProject);
+        row.appendChild(tdProgress);
+        row.appendChild(tdEta);
+        tbody.appendChild(row);
+    }
+    table.appendChild(tbody);
+    return table;
+}
+
+/**
+ * Formátuje ETA v sekundách na čitelný řetězec.
+ *
+ * @param {number} seconds
+ * @returns {string}
+ */
+function _formatEta(seconds) {
+    if (seconds <= 0) return 'Dokončeno';
+    const h = Math.floor(seconds / 3600);
+    const m = Math.floor((seconds % 3600) / 60);
+    if (h > 0) return `${h}\u00a0h\u00a0${m}\u00a0min`;
+    return `${m}\u00a0min`;
 }
 
 /**

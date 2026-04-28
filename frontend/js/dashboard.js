@@ -8,7 +8,7 @@
 
 import * as State from './state.js';
 import * as Api   from './api.js';
-import { createMachineCard, updateMachineCard, showFaultModal } from './components.js';
+import { createMachineCard, updateMachineCard, showDetailModal } from './components.js';
 
 // -------------------------------------------------------------------------
 // Inicializace
@@ -163,8 +163,7 @@ function _attachCardEvents(card, machineId) {
 }
 
 /**
- * Zpracuje kliknutí na kartu stroje.
- * Pro FAULT stav otevře modal pro reset.
+ * Zpracuje kliknutí na kartu stanice — zobrazí detail s tabulkou kanálů.
  *
  * @param {string} machineId
  * @returns {void}
@@ -172,16 +171,7 @@ function _attachCardEvents(card, machineId) {
 function _onCardClick(machineId) {
     const machine = State.getMachine(machineId);
     if (!machine) return;
-
-    if (machine.state === 'FAULT') {
-        showFaultModal(machine, async () => {
-            const ok = await Api.resetFault(machineId);
-            if (!ok) {
-                // UI feedback při neúspěchu — stavová zpráva přijde přes WS
-                console.warn('[dashboard] Reset FAULT selhal pro', machineId);
-            }
-        });
-    }
+    showDetailModal(machine);
 }
 
 // -------------------------------------------------------------------------
@@ -219,16 +209,15 @@ function _onWsDisconnected() {
 // -------------------------------------------------------------------------
 
 /**
- * Aktualizuje počty strojů per stav v hlavičce dashboardu.
+ * Aktualizuje počty stanic per stav v hlavičce dashboardu.
  *
  * @returns {void}
  */
 function _updateHeaderStats() {
     const counts = State.getStateCounts();
     const ids = {
-        RUNNING:     'stat-running',
+        ONLINE:      'stat-online',
         FAULT:       'stat-fault',
-        STOPPED:     'stat-stopped',
         MAINTENANCE: 'stat-maintenance',
         OFFLINE:     'stat-offline',
     };

@@ -37,16 +37,13 @@
     box-shadow: 0 8px 32px #00000080;
 }
 
-/* Stav pozadí karty — jemný tint */
-.machine-card[data-state="RUNNING"]     { border-color: #00e67630; }
-.machine-card[data-state="FAULT"]       { border-color: #ff174460; background: #1a0a0e; }
+/* Stav pozadí karty — jemný tint dle stavu stanice */
+.machine-card[data-state="ONLINE"]      { border-color: #00e67630; }
 .machine-card[data-state="MAINTENANCE"] { border-color: #ffab0040; }
 .machine-card[data-state="OFFLINE"]     { opacity: 0.55; }
 
-/* Karta FAULT je klikatelná — reset tlačítko */
-.machine-card[data-state="FAULT"] {
-    cursor: pointer;
-}
+/* Stanice má aspoň jeden kanál ve stavu FAULT */
+.machine-card.has-fault { border-color: #ff174460; background: #1a0a0e; }
 
 /* -------------------------------------------------------------------------
    Karta — horní řada: název + LED
@@ -82,6 +79,7 @@
     transition: var(--transition-state);
 }
 
+.led--online      { background: var(--state-online);      box-shadow: var(--glow-online); }
 .led--running     { background: var(--state-running);     box-shadow: var(--glow-running); }
 .led--stopped     { background: var(--state-stopped);     box-shadow: var(--glow-stopped); }
 .led--fault       { background: var(--state-fault);       box-shadow: var(--glow-fault);   animation: fault-pulse 1.2s ease-in-out infinite; }
@@ -109,11 +107,13 @@
     text-transform: uppercase;
 }
 
+.machine-card__state--online      { color: var(--state-online); }
+.machine-card__state--maintenance { color: var(--state-maintenance); }
+.machine-card__state--offline     { color: var(--state-offline); }
+/* Zpětná kompatibilita pro kanálové stavy (používáno v modalu) */
 .machine-card__state--running     { color: var(--state-running); }
 .machine-card__state--stopped     { color: var(--state-stopped); }
 .machine-card__state--fault       { color: var(--state-fault); }
-.machine-card__state--maintenance { color: var(--state-maintenance); }
-.machine-card__state--offline     { color: var(--state-offline); }
 
 .machine-card__program {
     font-size: 0.60rem;
@@ -142,3 +142,61 @@
 .machine-card:hover .machine-card__drag-hint {
     opacity: 1;
 }
+
+/* -------------------------------------------------------------------------
+   Kanálové indikátory — mini řádky s teckama a progress barem
+   ------------------------------------------------------------------------- */
+.machine-card__channels {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 5px;
+}
+
+.channel-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.channel-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.channel-dot--running   { background: var(--channel-running); }
+.channel-dot--stopped   { background: var(--channel-stopped); }
+.channel-dot--fault     { background: var(--channel-fault); animation: fault-pulse 1.2s ease-in-out infinite; }
+.channel-dot--completed { background: var(--channel-completed); }
+
+.channel-row__name {
+    font-size: 0.55rem;
+    color: var(--text-muted);
+    flex: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+
+.channel-progress {
+    width: 38px;
+    height: 3px;
+    background: var(--bg-primary);
+    border-radius: 2px;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.channel-progress__bar {
+    height: 100%;
+    border-radius: 2px;
+    transition: width 0.6s ease;
+}
+
+.channel-progress__bar--running   { background: var(--channel-running); }
+.channel-progress__bar--stopped   { background: var(--channel-stopped); }
+.channel-progress__bar--fault     { background: var(--channel-fault); }
+.channel-progress__bar--completed { background: var(--channel-completed); }

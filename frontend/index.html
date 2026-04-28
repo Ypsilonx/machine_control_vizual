@@ -17,13 +17,13 @@
     <header class="header" role="banner">
         <div class="header__logo">Machine<span>Viz</span></div>
 
-        <nav class="header__stats" aria-label="Přehled stavů strojů">
-            <div class="stat-badge stat-badge--running" title="Vyrábí">
+        <nav class="header__stats" aria-label="Přehled stavů stanic">
+            <div class="stat-badge stat-badge--online" title="Aktivní stanice bez poruchy">
                 <div class="stat-badge__dot" aria-hidden="true"></div>
-                <span>Vyrábí</span>
-                <strong class="stat-badge__count" id="stat-running">–</strong>
+                <span>Online</span>
+                <strong class="stat-badge__count" id="stat-online">–</strong>
             </div>
-            <div class="stat-badge stat-badge--fault" title="Porucha">
+            <div class="stat-badge stat-badge--fault" title="Stanice s poruchou kanálu">
                 <div class="stat-badge__dot" aria-hidden="true"></div>
                 <span>Porucha</span>
                 <strong class="stat-badge__count" id="stat-fault">–</strong>
@@ -33,12 +33,7 @@
                 <span>Údržba</span>
                 <strong class="stat-badge__count" id="stat-maintenance">–</strong>
             </div>
-            <div class="stat-badge stat-badge--stopped" title="Zastaven">
-                <div class="stat-badge__dot" aria-hidden="true"></div>
-                <span>Zastaven</span>
-                <strong class="stat-badge__count" id="stat-stopped">–</strong>
-            </div>
-            <div class="stat-badge stat-badge--offline" title="Offline">
+            <div class="stat-badge stat-badge--offline" title="Offline stanice">
                 <div class="stat-badge__dot" aria-hidden="true"></div>
                 <span>Offline</span>
                 <strong class="stat-badge__count" id="stat-offline">–</strong>
@@ -84,7 +79,7 @@
     </main>
 
     <!-- =====================================================================
-         Modal — reset FAULT stavu
+         Modal — detail stanice s tabulkou kanálů
          ===================================================================== -->
     <div
         id="modal-overlay"
@@ -92,15 +87,16 @@
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"
-        aria-describedby="modal-body"
     >
-        <div class="modal">
-            <h2 class="modal__title" id="modal-title">Porucha stroje</h2>
-            <p class="modal__body" id="modal-body"></p>
-            <div class="modal__actions">
-                <button id="modal-cancel" class="btn btn--secondary">Zrušit</button>
-                <button id="modal-confirm" class="btn btn--danger">Resetovat stroj</button>
+        <div class="modal modal--detail">
+            <div class="modal__header">
+                <div>
+                    <h2 class="modal__title" id="modal-title">Detail stanice</h2>
+                    <p class="modal__status" id="modal-status"></p>
+                </div>
+                <button id="modal-close" class="btn btn--icon" aria-label="Zavřít">✕</button>
             </div>
+            <div class="modal__channels" id="modal-channels"></div>
         </div>
     </div>
 

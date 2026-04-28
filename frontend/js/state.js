@@ -5,7 +5,32 @@
  * Data sem přicházejí z api.js (REST snapshot + WebSocket updaty).
  */
 
-/** @typedef {{ id: string, display_name: string, state: string, program_name: string|null, note: string|null, state_since: string, last_seen: string, pos_x: number|null, pos_y: number|null }} MachineData */
+/**
+ * @typedef {{
+ *   channel_id: string,
+ *   status: string,
+ *   dut_name: string|null,
+ *   project_number: string|null,
+ *   cycle_count: number,
+ *   cycle_target: number|null,
+ *   progress_pct: number|null,
+ *   eta_seconds: number|null
+ * }} ChannelData
+ */
+
+/**
+ * @typedef {{
+ *   id: string,
+ *   display_name: string,
+ *   station_status: string,
+ *   note: string|null,
+ *   state_since: string|null,
+ *   last_seen: string|null,
+ *   pos_x: number|null,
+ *   pos_y: number|null,
+ *   channels: ChannelData[]
+ * }} MachineData
+ */
 
 /**
  * In-memory mapa strojů. Klíč = machine_id.
@@ -14,23 +39,21 @@
 const _machines = new Map();
 
 /**
- * Výchozí rozložení strojů na mapě (% plochy) — použije se pokud DB nemá uloženou pozici.
- * Hodnoty jsou rozmístěny tak, aby stroje začínaly ve svých zónách.
+ * Výchozí rozložení stanic na mapě (% plochy) — použije se pokud DB nemá uloženou pozici.
+ * Hodnoty jsou rozmístěny tak, aby stanice začínaly ve svých zónách.
  * @type {Object.<string, {x: number, y: number}>}
  */
 const DEFAULT_POSITIONS = {
-    'linkaA-pc01': { x: 8,  y: 12 },
-    'linkaA-pc02': { x: 22, y: 12 },
-    'linkaA-pc03': { x: 36, y: 12 },
-    'linkaB-pc01': { x: 8,  y: 60 },
-    'linkaB-pc02': { x: 22, y: 60 },
-    'linkaB-pc03': { x: 36, y: 60 },
-    'hala3-pc01':  { x: 58, y: 10 },
-    'hala3-pc02':  { x: 72, y: 10 },
-    'hala3-pc03':  { x: 58, y: 28 },
-    'hala3-pc04':  { x: 72, y: 28 },
-    'sklad-pc01':  { x: 58, y: 70 },
-    'sklad-pc02':  { x: 72, y: 70 },
+    'zkusobna-st01': { x: 8,  y: 14 },
+    'zkusobna-st02': { x: 22, y: 14 },
+    'zkusobna-st03': { x: 36, y: 14 },
+    'zkusobna-st04': { x: 8,  y: 32 },
+    'zkusobna-st05': { x: 22, y: 32 },
+    'zkusobna-st06': { x: 36, y: 32 },
+    'zkusobna-st07': { x: 58, y: 14 },
+    'zkusobna-st08': { x: 72, y: 14 },
+    'zkusobna-st09': { x: 58, y: 32 },
+    'zkusobna-st10': { x: 72, y: 32 },
 };
 
 /**
@@ -42,6 +65,13 @@ const DEFAULT_POSITIONS = {
 export function loadSnapshot(machines) {
     _machines.clear();
     for (const machine of machines) {
+        // REST API vrací pole 'state' (název DB sloupce) — normalizujeme na 'station_status'
+        if (machine.state !== undefined && machine.station_status === undefined) {
+            machine.station_status = machine.state;
+            delete machine.state;
+        }
+        machine.channels = machine.channels ?? [];
+
         // Pokud DB nemá uloženou pozici, použij výchozí
         if (machine.pos_x == null || machine.pos_y == null) {
             const def = DEFAULT_POSITIONS[machine.id];
@@ -58,21 +88,21 @@ export function loadSnapshot(machines) {
 }
 
 /**
- * Aktualizuje stav jednoho stroje (přijato přes WebSocket).
+ * Aktualizuje stav jedné stanice (přijato přes WebSocket).
  * Zachovává pos_x/pos_y — WebSocket payload je neobsahuje.
  *
- * @param {{ machine_id: string, status: string, program_name: string|null, note: string|null, state_since: string, timestamp: string }} wsPayload
- * @returns {MachineData|null} Aktualizovaný stroj nebo null pokud není znám.
+ * @param {{ machine_id: string, station_status: string, note: string|null, state_since: string, timestamp: string, channels: ChannelData[] }} wsPayload
+ * @returns {MachineData|null} Aktualizovaná stanice nebo null pokud není známa.
  */
 export function applyStatusUpdate(wsPayload) {
     const machine = _machines.get(wsPayload.machine_id);
     if (!machine) return null;
 
-    machine.state = wsPayload.status;
-    machine.program_name = wsPayload.program_name;
-    machine.note = wsPayload.note;
-    machine.state_since = wsPayload.state_since;
-    machine.last_seen = wsPayload.timestamp;
+    machine.station_status = wsPayload.station_status;
+    machine.note           = wsPayload.note;
+    machine.state_since    = wsPayload.state_since;
+    machine.last_seen      = wsPayload.timestamp;
+    machine.channels       = wsPayload.channels ?? [];
 
     return machine;
 }
@@ -113,15 +143,22 @@ export function getMachine(machineId) {
 }
 
 /**
- * Vrátí počty strojů pro každý stav — pro header statistiku.
+ * Vrátí počty stanic pro každý stav — pro header statistiku.
+ * Stanice s poruchou kanálu je počítána v FAULT bez ohledu na station_status.
  *
- * @returns {{ RUNNING: number, STOPPED: number, FAULT: number, MAINTENANCE: number, OFFLINE: number }}
+ * @returns {{ ONLINE: number, FAULT: number, MAINTENANCE: number, OFFLINE: number }}
  */
 export function getStateCounts() {
-    const counts = { RUNNING: 0, STOPPED: 0, FAULT: 0, MAINTENANCE: 0, OFFLINE: 0 };
+    const counts = { ONLINE: 0, FAULT: 0, MAINTENANCE: 0, OFFLINE: 0 };
     for (const machine of _machines.values()) {
-        if (machine.state && counts[machine.state] !== undefined) {
-            counts[machine.state]++;
+        const hasFault = (machine.channels ?? []).some(ch => ch.status === 'FAULT');
+        if (hasFault) {
+            counts.FAULT++;
+        } else {
+            const st = machine.station_status ?? 'OFFLINE';
+            if (st === 'ONLINE')       counts.ONLINE++;
+            else if (st === 'MAINTENANCE') counts.MAINTENANCE++;
+            else                           counts.OFFLINE++;
         }
     }
     return counts;

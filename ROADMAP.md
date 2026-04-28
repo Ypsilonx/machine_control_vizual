@@ -43,31 +43,37 @@
 
 ---
 
-## 🔄 Fáze 2 — MVP Frontend (AKTUÁLNÍ)
+## ✅ Fáze 2 — MVP Frontend (DOKONČENO)
 
 **Cíl:** Dashboard zobrazující nový doménový model — stanice + kanály v reálném čase.
 
-### Zbývá udělat
+### Dokončeno (duben 2026)
 
 #### `frontend/js/state.js`
-- [ ] Nový typedef `MachineData` s `station_status` a `channels[]`
-- [ ] `applyStatusUpdate()` čte `wsPayload.station_status` (ne `status`)
-- [ ] `DEFAULT_POSITIONS` aktualizovat pro `zkusobna-st01..st10`
+- [x] Nový typedef `MachineData` s `station_status` a `channels[]`
+- [x] `applyStatusUpdate()` čte `wsPayload.station_status` (ne `status`)
+- [x] `DEFAULT_POSITIONS` aktualizovány pro `zkusobna-st01..st10`
+- [x] `getStateCounts()` počítá FAULT z kanálů (stanice s FAULT kanálem = FAULT v statistice)
+- [x] `loadSnapshot()` normalizuje `state` → `station_status` (REST API vrací `state` z DB sloupce)
 
 #### `frontend/js/components.js`
-- [ ] LED mapování pro nové stavy: `ONLINE` | `DEGRADED` | `OFFLINE`
-- [ ] České labely stanic
-- [ ] Zobrazení kanálů na kartě — mini progress bary per kanál
-- [ ] Odebrat `program_name` (neexistuje)
+- [x] LED mapování pro stavy stanic: `ONLINE` | `OFFLINE` | `MAINTENANCE`
+- [x] Kanálové mini-indikátory na kartě — tečka + název DUT + progress bar per kanál
+- [x] Odstraněno `program_name` (v novém modelu neexistuje)
+- [x] Nová funkce `showDetailModal()` — detail stanice s plnou tabulkou kanálů
+- [x] Třída `has-fault` na kartě při FAULT kanálu (červený border bez změny station_status LED)
 
 #### `frontend/js/dashboard.js`
-- [ ] Modal detail stanice — tabulka kanálů (DUT, projekt, progress, ETA)
-- [ ] Aktualizace `_onStatusUpdate` pro novou WS strukturu
+- [x] Kliknutí na kartu otevře detail modal pro všechny stanice (nejen FAULT)
+- [x] Header statistiky aktualizovány na nová ID: `stat-online`, `stat-fault`, `stat-maintenance`, `stat-offline`
+- [x] `_onStatusUpdate` správně předává `station_status` a `channels[]` z WS payloadu
 
 #### `frontend/css/`
-- [ ] Styly pro nové LED stavy (`led--online`, `led--degraded`)
-- [ ] Styly pro kanálové mini-indikátory
-- [ ] Progress bar komponenta
+- [x] Nová proměnná `--state-online`, `--glow-online`, kanálové barvy (`--channel-*`)
+- [x] Výška karty zvětšena `90px → 150px` pro zobrazení kanálů
+- [x] Nové třídy: `led--online`, `has-fault`, `.channel-dot`, `.channel-row`, `.channel-progress`
+- [x] Plný design detailního modalu: `.modal--detail`, `.channel-table`, `.channel-badge`, `.progress-cell`
+- [x] Header stats: 5 badges (RUNNING/STOPPED/...) → 4 badges (ONLINE/FAULT/MAINTENANCE/OFFLINE)
 
 ---
 
