@@ -156,10 +156,48 @@ export function getStateCounts() {
             counts.FAULT++;
         } else {
             const st = machine.station_status ?? 'OFFLINE';
-            if (st === 'ONLINE')       counts.ONLINE++;
+            if (st === 'ONLINE')           counts.ONLINE++;
             else if (st === 'MAINTENANCE') counts.MAINTENANCE++;
             else                           counts.OFFLINE++;
         }
     }
     return counts;
+}
+
+/**
+ * Vrátí celkový počet kanálů ve stavu COMPLETED přes všechny stanice.
+ * Používá se pro badge "Hotovo" v headeru.
+ *
+ * @returns {number}
+ */
+export function getCompletedCount() {
+    let count = 0;
+    for (const machine of _machines.values()) {
+        for (const ch of machine.channels ?? []) {
+            if (ch.status === 'COMPLETED') count++;
+        }
+    }
+    return count;
+}
+
+/**
+ * Vrátí ID stanic které mají nový FAULT kanál oproti předchozímu stavu.
+ * Volá se z dashboard.js před applyStatusUpdate aby detekoval nové poruchy.
+ *
+ * @param {{ machine_id: string, channels: Array }} wsPayload - Příchozí WS payload.
+ * @returns {boolean} true pokud payload přináší alespoň jednu novou FAULT událost.
+ */
+export function isNewFaultEvent(wsPayload) {
+    const machine = _machines.get(wsPayload.machine_id);
+    if (!machine) return false;
+
+    const prevFaultIds = new Set(
+        (machine.channels ?? [])
+            .filter(ch => ch.status === 'FAULT')
+            .map(ch => ch.channel_id)
+    );
+
+    return (wsPayload.channels ?? []).some(
+        ch => ch.status === 'FAULT' && !prevFaultIds.has(ch.channel_id)
+    );
 }

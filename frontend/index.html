@@ -38,7 +38,22 @@
                 <span>Offline</span>
                 <strong class="stat-badge__count" id="stat-offline">–</strong>
             </div>
+            <div class="stat-badge stat-badge--completed" title="Dokončené testy (kanály)">
+                <div class="stat-badge__dot" aria-hidden="true"></div>
+                <span>Hotovo</span>
+                <strong class="stat-badge__count" id="stat-completed">–</strong>
+            </div>
         </nav>
+
+        <button
+            id="lock-btn"
+            class="lock-btn"
+            title="Zamknout/odemknout polohy stanic"
+            aria-pressed="false"
+        >
+            <span class="lock-btn__icon" aria-hidden="true">🔓</span>
+            <span class="lock-btn__label">Polohy</span>
+        </button>
     </header>
 
     <!-- =====================================================================

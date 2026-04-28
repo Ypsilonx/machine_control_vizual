@@ -24,9 +24,11 @@ from fastapi.staticfiles import StaticFiles
 from backend.api.machines import router as machines_router
 from backend.api.websocket import WebSocketManager, router as ws_router
 from backend.config import config
+from backend.core.run_tracker import compute_run_actions
 from backend.core.schemas import MQTTStatusPayload
 from backend.db.database import create_tables, open_connection
 from backend.db.repository import MachineRepository, StateRepository
+from backend.db.run_repository import RunRepository
 from backend.simulation.simulator import MachineSimulator
 
 # =============================================================================
@@ -47,21 +49,48 @@ logger = logging.getLogger(__name__)
 async def _handle_status_update(
     payload: MQTTStatusPayload,
     state_repo: StateRepository,
+    run_repo: RunRepository,
     ws_manager: WebSocketManager,
 ) -> None:
     """
     Zpracuje příchozí stavovou zprávu ze simulátoru (nebo MQTT agenta).
 
-    Uloží stav do databáze a broadcastuje všem WebSocket klientům.
+    Uloží stav do databáze, aktualizuje sledování testovacích běhů
+    a broadcastuje všem WebSocket klientům.
     Chyba jednoho stroje nesmí rozbít zbytek — ošetřeno lokálně.
 
     Args:
         payload: Validovaná stavová zpráva.
         state_repo: Repository pro ukládání stavů.
+        run_repo: Repository pro testovací běhy.
         ws_manager: Manager WebSocket připojení.
     """
     try:
         await state_repo.record_state(payload)
+
+        # Sledování běhů — zpracuj každý kanál z payloadu
+        for ch in payload.channels:
+            try:
+                ch_state = await run_repo.get_channel_run_state(
+                    payload.machine_id, ch.channel_id
+                )
+                actions = compute_run_actions(
+                    channel_state=ch_state,
+                    new_status=ch.status.value,
+                    new_project=ch.project_number,
+                    new_dut=ch.dut_name,
+                    new_cycle=ch.cycle_count,
+                    machine_id=payload.machine_id,
+                    timestamp=payload.timestamp.isoformat(),
+                )
+                for action in actions:
+                    await run_repo.apply_action(action)
+            except Exception:
+                logger.exception(
+                    "Chyba při sledování běhu. machine_id=%s, channel_id=%s",
+                    payload.machine_id, ch.channel_id,
+                )
+
         await ws_manager.broadcast_status(payload)
     except Exception:
         logger.exception(
@@ -101,6 +130,7 @@ def _make_lifespan(
 
         machine_repo = MachineRepository(conn)
         state_repo = StateRepository(conn)
+        run_repo = RunRepository(conn)
         ws_manager = WebSocketManager()
 
         # Simulátor
@@ -119,7 +149,7 @@ def _make_lifespan(
         # Callback: simulátor → DB + WebSocket (asyncio.create_task = non-blocking)
         def on_status(payload: MQTTStatusPayload) -> None:
             task = asyncio.create_task(
-                _handle_status_update(payload, state_repo, ws_manager)
+                _handle_status_update(payload, state_repo, run_repo, ws_manager)
             )
             pending_tasks.add(task)
             # Automatické odebrání po dokončení — set se neplní donekonečna
@@ -130,6 +160,7 @@ def _make_lifespan(
         # Uložení do app.state — přístupné z routerů přes request.app.state
         app.state.machine_repo = machine_repo
         app.state.state_repo = state_repo
+        app.state.run_repo = run_repo
         app.state.ws_manager = ws_manager
         app.state.simulator = simulator
 

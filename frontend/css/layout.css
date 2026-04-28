@@ -78,9 +78,54 @@ html, body {
 .stat-badge--stopped  .stat-badge__dot { background: var(--state-stopped); }
 .stat-badge--maintenance .stat-badge__dot { background: var(--state-maintenance); }
 .stat-badge--offline  .stat-badge__dot { background: var(--state-offline); }
+.stat-badge--completed .stat-badge__dot { background: var(--state-completed); }
 
 .stat-badge__count {
     color: var(--text-primary);
+}
+
+/* -------------------------------------------------------------------------
+   Zámeček — globální zámek poloh karet
+   ------------------------------------------------------------------------- */
+.lock-btn {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    padding: 5px 12px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+    transition: background var(--transition-fast),
+                border-color var(--transition-fast),
+                color var(--transition-fast);
+    margin-left: var(--spacing-sm);
+}
+
+.lock-btn:hover {
+    background: #2d333b;
+    color: var(--text-primary);
+    border-color: #484f58;
+}
+
+.lock-btn__icon {
+    font-size: 0.9rem;
+    line-height: 1;
+}
+
+/* Zamčený stav — žlutý akcent */
+.lock-btn.is-locked {
+    border-color: #ffab0060;
+    color: var(--state-maintenance);
+}
+
+.lock-btn.is-locked:hover {
+    background: #1f1a0a;
+    border-color: var(--state-maintenance);
 }
 
 /* -------------------------------------------------------------------------
@@ -126,6 +171,18 @@ html, body {
     position: relative;
     width: 100%;
     height: 100%;
+}
+
+/* Zamčená mapa — drag zakázán, kurzor normální */
+.hall-map.is-locked .machine-card {
+    cursor: default;
+    pointer-events: none;
+}
+
+/* Kliknutí na kartu musí fungovat i při zamčení — jen drag je zakázán */
+.hall-map.is-locked .machine-card {
+    pointer-events: auto;
+    cursor: default;
 }
 
 /* -------------------------------------------------------------------------
@@ -274,9 +331,11 @@ html, body {
 .modal__status--maintenance { color: var(--state-maintenance); }
 
 .modal__channels {
-    padding: var(--spacing-lg) var(--spacing-xl);
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
     flex: 1;
+    overflow: hidden;
+    /* Padding je na úrovni .modal__tab-panel, ne zde */
 }
 
 .modal__empty {
@@ -414,4 +473,88 @@ html, body {
 .btn--danger:hover {
     background: #5c1020;
     border-color: var(--state-fault);
+}
+
+/* -------------------------------------------------------------------------
+   Modal záložky — Detail / Historie
+   ------------------------------------------------------------------------- */
+.modal__tabs {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+}
+
+.modal__tab-nav {
+    display: flex;
+    gap: 2px;
+    padding: 0 var(--spacing-xl);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+}
+
+.modal__tab-btn {
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 10px 14px;
+    cursor: pointer;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    transition: color var(--transition-fast), border-color var(--transition-fast);
+    margin-bottom: -1px;
+}
+
+.modal__tab-btn:hover {
+    color: var(--text-primary);
+}
+
+.modal__tab-btn.is-active {
+    color: var(--state-completed);
+    border-bottom-color: var(--state-completed);
+}
+
+.modal__tab-panel {
+    overflow-y: auto;
+    flex: 1;
+    padding: var(--spacing-lg) var(--spacing-xl);
+}
+
+.modal__tab-panel--hidden {
+    display: none;
+}
+
+.modal__loading {
+    color: var(--text-muted);
+    font-size: 0.88rem;
+    text-align: center;
+    padding: var(--spacing-lg) 0;
+}
+
+/* -------------------------------------------------------------------------
+   Historie běhů — sekce per kanál
+   ------------------------------------------------------------------------- */
+.run-history__section {
+    margin-bottom: var(--spacing-xl);
+}
+
+.run-history__section:last-child {
+    margin-bottom: 0;
+}
+
+.run-history__channel-title {
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: var(--spacing-sm);
+    padding-bottom: var(--spacing-xs);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.run-table td {
+    font-size: 0.78rem;
 }

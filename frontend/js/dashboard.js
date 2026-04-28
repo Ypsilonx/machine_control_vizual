@@ -11,6 +11,16 @@ import * as Api   from './api.js';
 import { createMachineCard, updateMachineCard, showDetailModal } from './components.js';
 
 // -------------------------------------------------------------------------
+// Modulární stav — blíkající titulek + zámek poloh
+// -------------------------------------------------------------------------
+
+/** @type {number|null} Interval pro blikání titulku při FAULT. */
+let _blinkInterval = null;
+
+/** @type {boolean} Aktuální stav zámku poloh. */
+let _positionsLocked = false;
+
+// -------------------------------------------------------------------------
 // Inicializace
 // -------------------------------------------------------------------------
 
@@ -34,6 +44,12 @@ export async function init() {
         onDisconnected: _onWsDisconnected,
         onStatusUpdate: _onStatusUpdate,
     });
+
+    // Zámek poloh — obnov stav z localStorage
+    _initLock();
+
+    // Push notifikace — požádej o souhlas (nečeká, jen uloží permission)
+    _requestNotificationPermission();
 
     // Zavření modalu kliknutím mimo
     document.getElementById('modal-overlay')?.addEventListener('click', (e) => {
@@ -95,6 +111,10 @@ function _attachCardEvents(card, machineId) {
     card.addEventListener('mousedown', (e) => {
         // Ignoruj pravé tlačítko
         if (e.button !== 0) return;
+
+        // Pokud jsou polohy zamčeny, ignoruj drag (ale ne click)
+        if (_positionsLocked) return;
+
         e.preventDefault();
 
         isDragging = false;
@@ -180,17 +200,25 @@ function _onCardClick(machineId) {
 
 /**
  * Aktualizuje jednu kartu po příchodu WS zprávy.
+ * Detekuje nové FAULT události a spustí alarm.
  *
- * @param {Object} payload - { machine_id, status, program_name, note, ... }
+ * @param {Object} payload - WS payload ze serveru.
  * @returns {void}
  */
 function _onStatusUpdate(payload) {
+    // Detekuj nový FAULT před aktualizací stavu (porovnáváme s předchozím stavem)
+    const isNewFault = State.isNewFaultEvent(payload);
+
     const machine = State.applyStatusUpdate(payload);
     if (!machine) return;
 
     const card = document.querySelector(`.machine-card[data-machine-id="${CSS.escape(machine.id)}"]`);
     if (card) {
         updateMachineCard(card, machine);
+    }
+
+    if (isNewFault) {
+        _triggerFaultAlarm(machine.display_name);
     }
 
     _updateHeaderStats();
@@ -224,5 +252,121 @@ function _updateHeaderStats() {
     for (const [state, elId] of Object.entries(ids)) {
         const el = document.getElementById(elId);
         if (el) el.textContent = counts[state] ?? 0;
+    }
+
+    // Dokončené testy — součet COMPLETED kanálů
+    const completedEl = document.getElementById('stat-completed');
+    if (completedEl) completedEl.textContent = State.getCompletedCount();
+
+    // Blikání titulku — spustí/zastaví podle aktivích FAULT
+    _updateBlinkTitle(counts.FAULT > 0);
+}
+
+// -------------------------------------------------------------------------
+// Blikající titulek
+// -------------------------------------------------------------------------
+
+/** Výchozí titulek stránky — uložen při startu. */
+const _defaultTitle = document.title;
+
+/**
+ * Spustí nebo zastaví blikání titulku podle aktuálního stavu FAULT.
+ * Pokud nejsou žádné poruchy, obnoví výchozí titulek.
+ *
+ * @param {boolean} hasFault - true pokud existuje alespoň jedna FAULT stanice.
+ * @returns {void}
+ */
+function _updateBlinkTitle(hasFault) {
+    if (hasFault && _blinkInterval === null) {
+        let visible = true;
+        _blinkInterval = setInterval(() => {
+            document.title = visible ? '⚠ PORUCHA — MachineViz' : _defaultTitle;
+            visible = !visible;
+        }, 1000);
+    } else if (!hasFault && _blinkInterval !== null) {
+        clearInterval(_blinkInterval);
+        _blinkInterval = null;
+        document.title = _defaultTitle;
+    }
+}
+
+// -------------------------------------------------------------------------
+// Push notifikace
+// -------------------------------------------------------------------------
+
+/**
+ * Vyžádá souhlas s push notifikacemi při startu dashboardu.
+ * Prohlížeč ukáže dialog jen pokud ještě nebyl udělen/odmítnut souhlas.
+ *
+ * @returns {void}
+ */
+function _requestNotificationPermission() {
+    if ('Notification' in window && Notification.permission === 'default') {
+        Notification.requestPermission();
+    }
+}
+
+/**
+ * Spustí FAULT alarm: zobrazí push notifikaci.
+ * Volá se pouze při přechodu kanálu do FAULT (ne při každém update).
+ *
+ * @param {string} machineName - Zobrazovaný název stanice.
+ * @returns {void}
+ */
+function _triggerFaultAlarm(machineName) {
+    if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification('⚠ Porucha stanice', {
+            body: `Stanice ${machineName} hlásí poruchu kanálu.`,
+            icon: '/favicon.ico',
+            tag:  `fault-${machineName}`,   // deduplikuje opakované notifikace pro stejnou stanici
+        });
+    }
+}
+
+// -------------------------------------------------------------------------
+// Globální zámek poloh
+// -------------------------------------------------------------------------
+
+/** Klíč pro localStorage — přežije reload stránky. */
+const _LOCK_KEY = 'machinviz_map_locked';
+
+/**
+ * Inicializuje zámek poloh z localStorage a připojí click handler na tlačítko.
+ * Volá se jednou při startu v init().
+ *
+ * @returns {void}
+ */
+function _initLock() {
+    // Obnov stav ze storage
+    _positionsLocked = localStorage.getItem(_LOCK_KEY) === 'true';
+    _applyLockState();
+
+    const btn = document.getElementById('lock-btn');
+    if (!btn) return;
+
+    btn.addEventListener('click', () => {
+        _positionsLocked = !_positionsLocked;
+        localStorage.setItem(_LOCK_KEY, String(_positionsLocked));
+        _applyLockState();
+    });
+}
+
+/**
+ * Aplikuje aktuální stav zámku do DOM (CSS třída + ikonka + aria-pressed).
+ *
+ * @returns {void}
+ */
+function _applyLockState() {
+    const map = document.getElementById('hall-map');
+    const btn = document.getElementById('lock-btn');
+
+    map?.classList.toggle('is-locked', _positionsLocked);
+
+    if (btn) {
+        btn.classList.toggle('is-locked', _positionsLocked);
+        btn.setAttribute('aria-pressed', String(_positionsLocked));
+
+        const icon = btn.querySelector('.lock-btn__icon');
+        if (icon) icon.textContent = _positionsLocked ? '🔒' : '🔓';
     }
 }

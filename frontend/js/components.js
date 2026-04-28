@@ -5,6 +5,8 @@
  * Používá textContent místo innerHTML pro bezpečnost (XSS prevence).
  */
 
+import { fetchChannelRuns } from './api.js';
+
 /**
  * Mapování stavu stanice na CSS třídu LED indikátoru.
  * @type {Object.<string, string>}
@@ -211,11 +213,12 @@ function _buildChannelIndicators(machine) {
 }
 
 // -------------------------------------------------------------------------
-// Detail Modal — stanice s tabulkou kanálů
+// Detail Modal — stanice s tabulkou kanálů + záložka historie běhů
 // -------------------------------------------------------------------------
 
 /**
- * Zobrazí detail modal stanice s tabulkou testovacích kanálů.
+ * Zobrazí detail modal stanice s tabulkou testovacích kanálů a historií běhů.
+ * Záložka "Detail" je výchozí, záložka "Historie" načte data z API asynchronně.
  *
  * @param {import('./state.js').MachineData} machine - Data stanice.
  * @returns {void}
@@ -237,17 +240,9 @@ export function showDetailModal(machine) {
         statusEl.className = `modal__status modal__status--${st.toLowerCase()}`;
     }
 
-    // Vybudovat tabulku kanálů přes DOM API (bez innerHTML — XSS prevence)
+    // Sestavíme záložky — Detail + Historia
     while (channels.firstChild) channels.removeChild(channels.firstChild);
-    const channelList = machine.channels ?? [];
-    if (channelList.length === 0) {
-        const empty = document.createElement('p');
-        empty.className = 'modal__empty';
-        empty.textContent = 'Tato stanice nemá žádné aktivní kanály.';
-        channels.appendChild(empty);
-    } else {
-        channels.appendChild(_buildChannelTable(channelList));
-    }
+    channels.appendChild(_buildTabPanel(machine));
 
     // Tlačítko zavřít — klonovací trik odstraňuje staré listenery
     if (btnClose) {
@@ -257,6 +252,225 @@ export function showDetailModal(machine) {
     }
 
     overlay.classList.add('visible');
+}
+
+/**
+ * Sestaví záložkový panel s obsahem detailu stanice.
+ *
+ * @param {import('./state.js').MachineData} machine
+ * @returns {HTMLElement}
+ */
+function _buildTabPanel(machine) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'modal__tabs';
+
+    // --- Záložky (tab nav) ---
+    const tabNav = document.createElement('div');
+    tabNav.className = 'modal__tab-nav';
+    tabNav.setAttribute('role', 'tablist');
+
+    const btnDetail  = _makeTabButton('Detail',   'tab-detail',  true);
+    const btnHistory = _makeTabButton('Historie', 'tab-history', false);
+    tabNav.appendChild(btnDetail);
+    tabNav.appendChild(btnHistory);
+
+    // --- Panel Detail ---
+    const panelDetail = document.createElement('div');
+    panelDetail.className = 'modal__tab-panel';
+    panelDetail.id = 'panel-detail';
+    panelDetail.setAttribute('role', 'tabpanel');
+
+    const channelList = machine.channels ?? [];
+    if (channelList.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'modal__empty';
+        empty.textContent = 'Tato stanice nemá žádné aktivní kanály.';
+        panelDetail.appendChild(empty);
+    } else {
+        panelDetail.appendChild(_buildChannelTable(channelList));
+    }
+
+    // --- Panel Historie ---
+    const panelHistory = document.createElement('div');
+    panelHistory.className = 'modal__tab-panel modal__tab-panel--hidden';
+    panelHistory.id = 'panel-history';
+    panelHistory.setAttribute('role', 'tabpanel');
+
+    // Lazy loading — spustí se až při přepnutí na záložku Historie
+    let historyLoaded = false;
+
+    // --- Přepínání záložek ---
+    function activate(tab) {
+        if (tab === 'detail') {
+            btnDetail.classList.add('is-active');
+            btnHistory.classList.remove('is-active');
+            panelDetail.classList.remove('modal__tab-panel--hidden');
+            panelHistory.classList.add('modal__tab-panel--hidden');
+        } else {
+            btnDetail.classList.remove('is-active');
+            btnHistory.classList.add('is-active');
+            panelDetail.classList.add('modal__tab-panel--hidden');
+            panelHistory.classList.remove('modal__tab-panel--hidden');
+
+            if (!historyLoaded) {
+                historyLoaded = true;
+                _loadRunHistory(machine, panelHistory);
+            }
+        }
+    }
+
+    btnDetail.addEventListener('click',  () => activate('detail'));
+    btnHistory.addEventListener('click', () => activate('history'));
+
+    wrapper.appendChild(tabNav);
+    wrapper.appendChild(panelDetail);
+    wrapper.appendChild(panelHistory);
+    return wrapper;
+}
+
+/**
+ * Vytvoří jedno tlačítko záložky.
+ *
+ * @param {string} label - Text záložky.
+ * @param {string} id    - ID elementu.
+ * @param {boolean} active - Zda je záložka aktivní.
+ * @returns {HTMLButtonElement}
+ */
+function _makeTabButton(label, id, active) {
+    const btn = document.createElement('button');
+    btn.className = `modal__tab-btn${active ? ' is-active' : ''}`;
+    btn.id = id;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(active));
+    btn.textContent = label;
+    return btn;
+}
+
+/**
+ * Načte historii testovacích běhů z API a vykreslí ji do panelu.
+ * Zobrazí spinner dokud data nepřijdou.
+ *
+ * @param {import('./state.js').MachineData} machine
+ * @param {HTMLElement} panel - Cílový panel pro výsledek.
+ * @returns {void}
+ */
+function _loadRunHistory(machine, panel) {
+    // Spinner
+    const loading = document.createElement('p');
+    loading.className = 'modal__loading';
+    loading.textContent = 'Načítám historii…';
+    panel.appendChild(loading);
+
+    const channelList = machine.channels ?? [];
+    if (channelList.length === 0) {
+        loading.textContent = 'Stanice nemá žádné kanály.';
+        return;
+    }
+
+    // Načteme historii pro každý kanál paralelně
+    Promise.all(
+        channelList.map(ch =>
+            fetchChannelRuns(machine.id, ch.channel_id).then(runs => ({
+                channel: ch,
+                runs,
+            }))
+        )
+    ).then(results => {
+        panel.removeChild(loading);
+
+        for (const { channel, runs } of results) {
+            const section = document.createElement('div');
+            section.className = 'run-history__section';
+
+            const heading = document.createElement('h4');
+            heading.className = 'run-history__channel-title';
+            heading.textContent = `${channel.dut_name ?? channel.channel_id}`;
+            section.appendChild(heading);
+
+            if (runs.length === 0) {
+                const empty = document.createElement('p');
+                empty.className = 'modal__empty';
+                empty.textContent = 'Žádné záznamy.';
+                section.appendChild(empty);
+            } else {
+                section.appendChild(_buildRunTable(runs));
+            }
+
+            panel.appendChild(section);
+        }
+    }).catch(() => {
+        loading.textContent = 'Nepodařilo se načíst historii testů.';
+    });
+}
+
+/**
+ * Sestaví tabulku testovacích běhů pro jeden kanál.
+ *
+ * @param {Array} runs - Záznamy testovacích běhů.
+ * @returns {HTMLTableElement}
+ */
+function _buildRunTable(runs) {
+    const table = document.createElement('table');
+    table.className = 'channel-table run-table';
+
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const lbl of ['Projekt', 'DUT', 'Zahájení', 'Ukončení', 'Stav', 'Cykly', 'Čas chodu']) {
+        const th = document.createElement('th');
+        th.textContent = lbl;
+        headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    for (const run of runs) {
+        const tr = document.createElement('tr');
+
+        const tdProject = document.createElement('td');
+        tdProject.textContent = run.project_number ?? '—';
+
+        const tdDut = document.createElement('td');
+        tdDut.textContent = run.dut_name ?? '—';
+
+        const tdStart = document.createElement('td');
+        tdStart.textContent = _formatDatetime(run.started_at);
+
+        const tdEnd = document.createElement('td');
+        tdEnd.textContent = run.ended_at ? _formatDatetime(run.ended_at) : '▶ Probíhá';
+
+        const tdStatus = document.createElement('td');
+        if (run.final_status) {
+            const badge = document.createElement('span');
+            badge.className = `channel-badge channel-badge--${run.final_status.toLowerCase()}`;
+            badge.textContent = CHANNEL_LABELS[run.final_status] ?? run.final_status;
+            tdStatus.appendChild(badge);
+        } else {
+            const badge = document.createElement('span');
+            badge.className = 'channel-badge channel-badge--running';
+            badge.textContent = 'Probíhá';
+            tdStatus.appendChild(badge);
+        }
+
+        const tdCycles = document.createElement('td');
+        const start = run.cycle_count_start ?? 0;
+        const end   = run.cycle_count_end;
+        tdCycles.textContent = end != null ? `${end - start}` : `${start}+`;
+
+        const tdDuration = document.createElement('td');
+        tdDuration.textContent = _formatEta(run.duration_running_s ?? 0);
+
+        tr.appendChild(tdProject);
+        tr.appendChild(tdDut);
+        tr.appendChild(tdStart);
+        tr.appendChild(tdEnd);
+        tr.appendChild(tdStatus);
+        tr.appendChild(tdCycles);
+        tr.appendChild(tdDuration);
+        tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    return table;
 }
 
 /**
@@ -347,6 +561,25 @@ function _formatEta(seconds) {
     const m = Math.floor((seconds % 3600) / 60);
     if (h > 0) return `${h}\u00a0h\u00a0${m}\u00a0min`;
     return `${m}\u00a0min`;
+}
+
+/**
+ * Formátuje ISO 8601 datetime na krátký lokální formát (datum + čas).
+ *
+ * @param {string} isoString - ISO 8601 řetězec.
+ * @returns {string}
+ */
+function _formatDatetime(isoString) {
+    if (!isoString) return '—';
+    const d = new Date(isoString);
+    if (isNaN(d.getTime())) return isoString;
+    return d.toLocaleString('cs-CZ', {
+        day:    '2-digit',
+        month:  '2-digit',
+        year:   'numeric',
+        hour:   '2-digit',
+        minute: '2-digit',
+    });
 }
 
 /**

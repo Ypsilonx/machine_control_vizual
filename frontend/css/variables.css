@@ -15,6 +15,7 @@
     --state-fault:       #ff1744;   /* červená — porucha kanálu */
     --state-maintenance: #ffab00;   /* žlutá   — údržba */
     --state-offline:     #455a64;   /* tmavá   — nedostupný */
+    --state-completed:   #448aff;   /* modrá   — dokončeno */
 
     --glow-online:       0 0 10px #00e676aa, 0 0 22px #00e67640;
     --glow-running:      0 0 10px #00e676aa, 0 0 22px #00e67640;

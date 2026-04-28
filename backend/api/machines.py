@@ -164,6 +164,64 @@ async def update_machine_position(
         )
 
 
+@router.get(
+    "/machines/{machine_id}/channels/{channel_id}/runs",
+    summary="Historie testovacích běhů pro konkrétní kanál",
+)
+async def get_channel_runs(
+    machine_id: str,
+    channel_id: str,
+    request: Request,
+    limit: int | None = None,
+    offset: int = 0,
+) -> dict:
+    """
+    Vrátí historii testovacích běhů pro zadaný kanál — od nejnovějšího.
+
+    Historie je bez omezení počtu záznamů (limit=None = vše).
+    Stránkování lze řídit parametry limit a offset.
+
+    Args:
+        machine_id: ID stanice (např. 'zkusobna-st01').
+        channel_id: ID kanálu (např. 'slot-1').
+        limit: Maximální počet záznamů (výchozí bez limitu).
+        offset: Přeskočit prvních N záznamů pro stránkování.
+
+    Returns:
+        JSON s klíčem 'data': seznam běhů s poli:
+        id, project_number, dut_name, started_at, ended_at, final_status,
+        duration_running_s, duration_stopped_s, duration_fault_s,
+        cycle_count_start, cycle_count_end.
+
+    Raises:
+        HTTPException 404: Stanice nebo kanál neexistuje.
+    """
+    try:
+        machine = await request.app.state.machine_repo.get_by_id(machine_id)
+        if machine is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Stanice '{machine_id}' nenalezena.",
+            )
+
+        runs = await request.app.state.run_repo.get_runs_for_channel(
+            machine_id, channel_id, limit=limit, offset=offset
+        )
+        return _ok({"machine_id": machine_id, "channel_id": channel_id, "runs": runs})
+
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception(
+            "Chyba při načítání běhů pro kanál '%s' stanice '%s'.",
+            channel_id, machine_id,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Nepodařilo se načíst historii testů. Zkuste to prosím znovu.",
+        )
+
+
 # =============================================================================
 # CONSTANTS & CONFIGURATION
 # =============================================================================

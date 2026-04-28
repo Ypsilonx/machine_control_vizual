@@ -93,6 +93,47 @@ _CREATE_INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_channels_machine_id ON test_channels(machine_id);",
 ]
 
+# test_runs: každý testovací běh na jednom kanálu.
+# Běh začíná při prvním RUNNING stavu kanálu s daným project_number.
+# Uzavírá se přechodem do COMPLETED nebo změnou project_number.
+_CREATE_TEST_RUNS = """
+CREATE TABLE IF NOT EXISTS test_runs (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id           TEXT    NOT NULL,
+    channel_id           TEXT    NOT NULL,
+    project_number       TEXT,
+    dut_name             TEXT,
+    started_at           TEXT    NOT NULL,
+    ended_at             TEXT,
+    final_status         TEXT,
+    duration_running_s   REAL    NOT NULL DEFAULT 0,
+    duration_stopped_s   REAL    NOT NULL DEFAULT 0,
+    duration_fault_s     REAL    NOT NULL DEFAULT 0,
+    cycle_count_start    INTEGER NOT NULL DEFAULT 0,
+    cycle_count_end      INTEGER,
+    FOREIGN KEY (machine_id) REFERENCES machines(id)
+);
+"""
+
+# test_run_events: záznamy přechodů stavů uvnitř jednoho běhu.
+# Každý přechod kanálu = nový event. Ukládáme čas zahájení i ukončení.
+_CREATE_TEST_RUN_EVENTS = """
+CREATE TABLE IF NOT EXISTS test_run_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id     INTEGER NOT NULL,
+    status     TEXT    NOT NULL,
+    started_at TEXT    NOT NULL,
+    ended_at   TEXT,
+    FOREIGN KEY (run_id) REFERENCES test_runs(id)
+);
+"""
+
+_CREATE_RUNS_INDEXES = [
+    "CREATE INDEX IF NOT EXISTS idx_runs_machine_channel ON test_runs(machine_id, channel_id);",
+    "CREATE INDEX IF NOT EXISTS idx_runs_started_at      ON test_runs(started_at);",
+    "CREATE INDEX IF NOT EXISTS idx_events_run_id        ON test_run_events(run_id);",
+]
+
 
 async def create_tables(conn: aiosqlite.Connection) -> None:
     """
@@ -111,7 +152,10 @@ async def create_tables(conn: aiosqlite.Connection) -> None:
     await conn.execute(_CREATE_MACHINE_CURRENT)
     await conn.execute(_CREATE_TEST_CHANNELS)
     await conn.execute(_CREATE_MACHINE_STATES)
-    for idx_sql in _CREATE_INDEXES:
+    await conn.execute(_CREATE_TEST_RUNS)
+    await conn.execute(_CREATE_TEST_RUN_EVENTS)
+
+    for idx_sql in [*_CREATE_INDEXES, *_CREATE_RUNS_INDEXES]:
         await conn.execute(idx_sql)
 
     # Migrace: přidej sloupce pokud chybí (ALTER TABLE selže tiše pokud existují)

@@ -177,3 +177,24 @@ export function savePosition(machineId, posX, posY) {
 
     _positionTimers.set(machineId, timer);
 }
+
+/**
+ * Načte historii testovacích běhů pro jeden kanál stanice.
+ *
+ * @param {string} machineId - ID stanice.
+ * @param {string} channelId - ID kanálu.
+ * @returns {Promise<Array>} Pole běhů od nejnovějšího, nebo prázdné pole při chybě.
+ */
+export async function fetchChannelRuns(machineId, channelId) {
+    try {
+        const response = await fetch(
+            `${API_BASE}/api/machines/${encodeURIComponent(machineId)}/channels/${encodeURIComponent(channelId)}/runs`
+        );
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const body = await response.json();
+        return body.data?.runs ?? [];
+    } catch (err) {
+        console.error('[api] fetchChannelRuns selhal:', err);
+        return [];
+    }
+}
