@@ -45,6 +45,11 @@
             </div>
         </nav>
 
+        <nav class="view-switcher" aria-label="Přepínání pohledů">
+            <button id="btn-view-map" class="view-btn view-btn--active" aria-pressed="true">🗺 Mapa</button>
+            <button id="btn-view-history" class="view-btn" aria-pressed="false">📋 Historie</button>
+        </nav>
+
         <button
             id="lock-btn"
             class="lock-btn"
@@ -92,6 +97,49 @@
 
         </div>
     </main>
+
+    <!-- =====================================================================
+         Pohled Historie — globální přehled testovacích běhů
+         ===================================================================== -->
+    <section
+        id="history-view"
+        class="history-view history-view--hidden"
+        aria-label="Historie testovacích běhů"
+    >
+        <div class="history-toolbar">
+            <label class="history-filter__label" for="history-filter-station">Stanice:</label>
+            <select id="history-filter-station" class="history-filter__select">
+                <option value="">Všechny stanice</option>
+            </select>
+            <button id="history-filter-reset" class="btn btn--secondary btn--sm">Resetovat filtr</button>
+            <span class="history-total" id="history-total"></span>
+        </div>
+
+        <div class="history-table-wrapper">
+            <table class="history-table" id="history-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Stanice</th>
+                        <th scope="col">Kanál</th>
+                        <th scope="col">Projekt</th>
+                        <th scope="col">DUT</th>
+                        <th scope="col">Stav</th>
+                        <th scope="col">Zahájení</th>
+                        <th scope="col">Ukončení</th>
+                        <th scope="col">Čas chodu</th>
+                        <th scope="col">Cykly</th>
+                    </tr>
+                </thead>
+                <tbody id="history-tbody">
+                    <tr><td colspan="9" class="history-table__empty">Načítám…</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="history-pagination" id="history-pagination">
+            <button id="history-load-more" class="btn btn--secondary" hidden>Načíst další</button>
+        </div>
+    </section>
 
     <!-- =====================================================================
          Modal — detail stanice s tabulkou kanálů

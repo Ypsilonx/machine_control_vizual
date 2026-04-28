@@ -367,3 +367,92 @@ class RunRepository:
             rows = await cursor.fetchall()
 
         return [dict(row) for row in rows]
+
+    async def get_all_runs(
+        self,
+        machine_id: Optional[str] = None,
+        limit:      int = 50,
+        offset:     int = 0,
+    ) -> list[dict]:
+        """
+        Vrátí souhrnný přehled testovacích běhů přes všechny stanice — pro pohled Historie.
+
+        Každý řádek obsahuje i display_name stanice (JOIN s tabulkou machines)
+        pro čitelné zobrazení v tabulce bez nutnosti dalšího volání.
+
+        Řazení: nejnovější started_at první. Probíhající běhy (ended_at IS NULL) jsou nahoře.
+
+        Args:
+            machine_id: Filtruje výsledky na konkrétní stanici (None = vše).
+            limit:      Maximální počet řádků (výchozí 50).
+            offset:     Přeskočit prvních N záznamů pro stránkování.
+
+        Returns:
+            Seznam dicts s klíči:
+            id, machine_id, display_name, channel_id, project_number, dut_name,
+            started_at, ended_at, final_status, duration_running_s,
+            cycle_count_start, cycle_count_end.
+
+        Raises:
+            aiosqlite.Error: Pokud selže SELECT.
+        """
+        where  = "WHERE r.machine_id = ?" if machine_id else ""
+        params: list = []
+        if machine_id:
+            params.append(machine_id)
+
+        sql = f"""
+            SELECT
+                r.id,
+                r.machine_id,
+                m.display_name,
+                r.channel_id,
+                r.project_number,
+                r.dut_name,
+                r.started_at,
+                r.ended_at,
+                r.final_status,
+                r.duration_running_s,
+                r.duration_stopped_s,
+                r.duration_fault_s,
+                r.cycle_count_start,
+                r.cycle_count_end
+            FROM test_runs r
+            LEFT JOIN machines m ON m.id = r.machine_id
+            {where}
+            ORDER BY
+                CASE WHEN r.ended_at IS NULL THEN 0 ELSE 1 END ASC,
+                r.started_at DESC
+            LIMIT ? OFFSET ?
+        """
+        params.extend([limit, offset])
+
+        async with self._conn.execute(sql, params) as cursor:
+            rows = await cursor.fetchall()
+
+        return [dict(row) for row in rows]
+
+    async def count_all_runs(self, machine_id: Optional[str] = None) -> int:
+        """
+        Vrátí celkový počet testovacích běhů (pro výpočet počtu stránek).
+
+        Args:
+            machine_id: Filtruje na konkrétní stanici (None = vše).
+
+        Returns:
+            Celkový počet záznamů.
+
+        Raises:
+            aiosqlite.Error: Pokud selže SELECT.
+        """
+        if machine_id:
+            sql = "SELECT COUNT(*) FROM test_runs WHERE machine_id = ?"
+            params: list = [machine_id]
+        else:
+            sql = "SELECT COUNT(*) FROM test_runs"
+            params = []
+
+        async with self._conn.execute(sql, params) as cursor:
+            row = await cursor.fetchone()
+
+        return row[0] if row else 0

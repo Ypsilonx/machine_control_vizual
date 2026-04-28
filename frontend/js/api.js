@@ -198,3 +198,26 @@ export async function fetchChannelRuns(machineId, channelId) {
         return [];
     }
 }
+
+/**
+ * Načte globální přehled testovacích běhů přes všechny stanice — pro pohled Historie.
+ *
+ * @param {string|null} [machineId=null] - Filtrovat na konkrétní stanici (null = vše).
+ * @param {number} [limit=50]            - Počet záznamů na stránku.
+ * @param {number} [offset=0]            - Přeskočit prvních N záznamů (stránkování).
+ * @returns {Promise<{runs: Array, total: number, limit: number, offset: number}>}
+ *   Objekt s poli runs a celkovým počtem pro stránkování. Při chybě vrátí prázdné runs.
+ */
+export async function fetchAllRuns(machineId = null, limit = 50, offset = 0) {
+    try {
+        const params = new URLSearchParams({ limit, offset });
+        if (machineId) params.set('machine_id', machineId);
+        const response = await fetch(`${API_BASE}/api/runs?${params}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const body = await response.json();
+        return body.data ?? { runs: [], total: 0, limit, offset };
+    } catch (err) {
+        console.error('[api] fetchAllRuns selhal:', err);
+        return { runs: [], total: 0, limit, offset };
+    }
+}

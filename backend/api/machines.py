@@ -11,7 +11,7 @@ Každý endpoint vrací konzistentní JSON strukturu:
 # =============================================================================
 
 import logging
-from typing import Any
+from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -172,14 +172,11 @@ async def get_channel_runs(
     machine_id: str,
     channel_id: str,
     request: Request,
-    limit: int | None = None,
+    limit: Optional[int] = None,
     offset: int = 0,
 ) -> dict:
     """
     Vrátí historii testovacích běhů pro zadaný kanál — od nejnovějšího.
-
-    Historie je bez omezení počtu záznamů (limit=None = vše).
-    Stránkování lze řídit parametry limit a offset.
 
     Args:
         machine_id: ID stanice (např. 'zkusobna-st01').
@@ -188,13 +185,10 @@ async def get_channel_runs(
         offset: Přeskočit prvních N záznamů pro stránkování.
 
     Returns:
-        JSON s klíčem 'data': seznam běhů s poli:
-        id, project_number, dut_name, started_at, ended_at, final_status,
-        duration_running_s, duration_stopped_s, duration_fault_s,
-        cycle_count_start, cycle_count_end.
+        JSON s klíčem 'data': { machine_id, channel_id, runs[] }
 
     Raises:
-        HTTPException 404: Stanice nebo kanál neexistuje.
+        HTTPException 404: Stanice neexistuje.
     """
     try:
         machine = await request.app.state.machine_repo.get_by_id(machine_id)
@@ -222,220 +216,50 @@ async def get_channel_runs(
         )
 
 
-# =============================================================================
-# CONSTANTS & CONFIGURATION
-# =============================================================================
-
-logger = logging.getLogger(__name__)
-
-router = APIRouter(prefix="/api")
-
-# =============================================================================
-# HELPERS / UTILITIES
-# =============================================================================
-
-
-def _ok(data: Any) -> dict:
-    """Obalí data do standardní úspěšné odpovědi."""
-    return {"data": data, "error": None}
-
-
-# =============================================================================
-# MODELS / TYPES
-# =============================================================================
-
-
-class ResetFaultBody(BaseModel):
-    """Tělo požadavku pro reset FAULT stavu."""
-
-    note: str = "Reset operátorem"
-
-
-class UpdatePositionBody(BaseModel):
-    """Tělo požadavku pro aktualizaci pozice stroje na mapě."""
-
-    pos_x: float = Field(..., ge=0.0, le=100.0, description="Horizontální pozice v % (0–100)")
-    pos_y: float = Field(..., ge=0.0, le=100.0, description="Vertikální pozice v % (0–100)")
-
-
-# =============================================================================
-# CORE LOGIC — Endpointy
-# =============================================================================
-
-
-@router.get("/machines", summary="Seznam všech strojů s aktuálním stavem")
-async def get_machines(request: Request) -> dict:
-    """
-    Vrátí seznam všech registrovaných strojů s jejich aktuálním stavem.
-
-    Returns:
-        JSON s klíčem 'data': seznam strojů (id, display_name, state, program_name,
-        note, state_since, last_seen).
-    """
-    try:
-        machines = await request.app.state.machine_repo.get_all_with_current_state()
-        return _ok(machines)
-    except Exception:
-        logger.exception("Chyba při načítání seznamu strojů.")
-        raise HTTPException(
-            status_code=500,
-            detail="Nepodařilo se načíst data strojů. Zkuste to prosím znovu.",
-        )
-
-
 @router.get(
-    "/machines/{machine_id}/history",
-    summary="Historie stavů konkrétního stroje",
+    "/runs",
+    summary="Globální přehled testovacích běhů přes všechny stanice",
 )
-async def get_machine_history(
-    machine_id: str,
+async def get_all_runs(
     request: Request,
+    machine_id: Optional[str] = None,
     limit: int = 50,
+    offset: int = 0,
 ) -> dict:
     """
-    Vrátí historii stavů stroje seřazenou od nejnovějšího.
+    Vrátí přehledový seznam testovacích běhů ze všech stanic — pro pohled Historie.
+
+    Probíhající běhy (ended_at IS NULL) jsou řazeny před ukončené.
+    Ukončené jsou seřazeny od nejnovějšího.
 
     Args:
-        machine_id: ID stroje (např. 'linkaA-pc01').
-        limit: Maximální počet záznamů (výchozí 50, max doporučeno 200).
+        machine_id: Filtruje výsledky na konkrétní stanici (None = vše).
+        limit:      Počet záznamů na stránku (výchozí 50).
+        offset:     Přeskočit prvních N záznamů (stránkování).
 
     Returns:
-        JSON s klíčem 'data': { machine: {...}, history: [...] }
-
-    Raises:
-        HTTPException 404: Pokud stroj s daným ID neexistuje.
+        JSON s klíčem 'data': { runs: [...], total: int, limit: int, offset: int }
+        Každý run obsahuje: id, machine_id, display_name, channel_id,
+        project_number, dut_name, started_at, ended_at, final_status,
+        duration_running_s, duration_stopped_s, duration_fault_s,
+        cycle_count_start, cycle_count_end.
     """
     try:
-        machine = await request.app.state.machine_repo.get_by_id(machine_id)
-        if machine is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Stroj '{machine_id}' nenalezen.",
-            )
-
-        history = await request.app.state.state_repo.get_history(machine_id, limit=limit)
-        return _ok({"machine": machine, "history": history})
-
-    except HTTPException:
-        raise
+        runs = await request.app.state.run_repo.get_all_runs(
+            machine_id=machine_id,
+            limit=limit,
+            offset=offset,
+        )
+        total = await request.app.state.run_repo.count_all_runs(machine_id=machine_id)
+        return _ok({
+            "runs":   runs,
+            "total":  total,
+            "limit":  limit,
+            "offset": offset,
+        })
     except Exception:
-        logger.exception("Chyba při načítání historie stroje '%s'.", machine_id)
+        logger.exception("Chyba při načítání globálního přehledu testovacích běhů.")
         raise HTTPException(
             status_code=500,
-            detail="Nepodařilo se načíst historii stroje. Zkuste to prosím znovu.",
-        )
-
-
-@router.post(
-    "/machines/{machine_id}/reset-fault",
-    summary="Reset FAULT stavu — vědomé potvrzení poruchy operátorem",
-)
-async def reset_fault(
-    machine_id: str,
-    body: ResetFaultBody,
-    request: Request,
-) -> dict:
-    """
-    Resetuje stroj ze stavu FAULT do stavu STOPPED.
-
-    Tato akce simuluje vědomé potvrzení poruchy operátorem.
-    Stroj musí být ve stavu FAULT — jinak je požadavek odmítnut s 422.
-
-    Args:
-        machine_id: ID stroje k resetování.
-        body: Volitelná poznámka (zobrazí se v dashboardu a historii).
-
-    Returns:
-        JSON s potvrzující zprávou.
-
-    Raises:
-        HTTPException 404: Stroj neexistuje.
-        HTTPException 422: Stroj není ve stavu FAULT.
-    """
-    try:
-        machine = await request.app.state.machine_repo.get_by_id(machine_id)
-        if machine is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Stroj '{machine_id}' nenalezen.",
-            )
-
-        current_state = machine.get("state")
-        if current_state != MachineStatus.FAULT.value:
-            raise HTTPException(
-                status_code=422,
-                detail=(
-                    f"Stroj '{machine_id}' není ve stavu FAULT "
-                    f"(aktuální stav: {current_state}). Reset není možný."
-                ),
-            )
-
-        success = request.app.state.simulator.force_machine_status(
-            machine_id,
-            MachineStatus.STOPPED,
-            note=body.note,
-        )
-
-        if not success:
-            raise HTTPException(
-                status_code=500,
-                detail="Nepodařilo se resetovat stav stroje.",
-            )
-
-        logger.info("Stroj '%s' byl resetován ze stavu FAULT. Poznámka: %s", machine_id, body.note)
-        return _ok({"message": f"Stroj '{machine_id}' byl resetován do stavu STOPPED."})
-
-    except HTTPException:
-        raise
-    except Exception:
-        logger.exception("Chyba při resetování FAULT stroje '%s'.", machine_id)
-        raise HTTPException(
-            status_code=500,
-            detail="Nepodařilo se resetovat stav stroje. Zkuste to prosím znovu.",
-        )
-
-
-@router.patch(
-    "/machines/{machine_id}/position",
-    summary="Aktualizace pozice stroje na mapě haly",
-)
-async def update_machine_position(
-    machine_id: str,
-    body: UpdatePositionBody,
-    request: Request,
-) -> dict:
-    """
-    Uloží pozici stroje na mapě haly (v procentech plochy mapy).
-
-    Volá se po každém drag & drop přesunu stroje ve frontendu.
-    Pozice je persistentní — uchována v databázi.
-
-    Args:
-        machine_id: ID stroje.
-        body: Nová pozice { pos_x: 0–100, pos_y: 0–100 }.
-
-    Returns:
-        JSON s potvrzením.
-
-    Raises:
-        HTTPException 404: Stroj s daným ID neexistuje.
-    """
-    try:
-        updated = await request.app.state.machine_repo.update_position(
-            machine_id, body.pos_x, body.pos_y
-        )
-        if not updated:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Stroj '{machine_id}' nenalezen.",
-            )
-        return _ok({"message": "Pozice uložena.", "pos_x": body.pos_x, "pos_y": body.pos_y})
-
-    except HTTPException:
-        raise
-    except Exception:
-        logger.exception("Chyba při ukládání pozice stroje '%s'.", machine_id)
-        raise HTTPException(
-            status_code=500,
-            detail="Nepodařilo se uložit pozici stroje. Zkuste to prosím znovu.",
+            detail="Nepodařilo se načíst historii testů. Zkuste to prosím znovu.",
         )

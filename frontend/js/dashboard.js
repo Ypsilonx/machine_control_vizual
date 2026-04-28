@@ -6,8 +6,9 @@
  * Závislosti: state.js (data), api.js (síť), components.js (DOM).
  */
 
-import * as State from './state.js';
-import * as Api   from './api.js';
+import * as State   from './state.js';
+import * as Api     from './api.js';
+import * as History from './history.js';
 import { createMachineCard, updateMachineCard, showDetailModal } from './components.js';
 
 // -------------------------------------------------------------------------
@@ -51,6 +52,10 @@ export async function init() {
     // Push notifikace — požádej o souhlas (nečeká, jen uloží permission)
     _requestNotificationPermission();
 
+    // Pohled Historie — inicializuj filtr se seznamem stanic
+    History.init(machines.map(m => ({ id: m.id, label: m.display_name ?? m.id })));
+    _initViewSwitcher();
+
     // Zavření modalu kliknutím mimo
     document.getElementById('modal-overlay')?.addEventListener('click', (e) => {
         if (e.target.id === 'modal-overlay') {
@@ -64,6 +69,48 @@ export async function init() {
             document.getElementById('modal-overlay')?.classList.remove('visible');
         }
     });
+}
+
+// -------------------------------------------------------------------------
+// Přepínač pohledů (Mapa / Historie)
+// -------------------------------------------------------------------------
+
+/**
+ * Inicializuje tlačítka přepínání mezi mapou a pohledem Historie.
+ *
+ * @returns {void}
+ */
+function _initViewSwitcher() {
+    document.getElementById('btn-view-map')?.addEventListener('click', () => _switchView('map'));
+    document.getElementById('btn-view-history')?.addEventListener('click', () => _switchView('history'));
+}
+
+/**
+ * Přepne aktivní pohled — aktualizuje tlačítka i viditelnost sekcí.
+ *
+ * @param {'map'|'history'} view - Cílový pohled.
+ * @returns {void}
+ */
+function _switchView(view) {
+    const btnMap     = document.getElementById('btn-view-map');
+    const btnHistory = document.getElementById('btn-view-history');
+    const mapWrapper = document.querySelector('.map-wrapper');
+
+    const isHistory = view === 'history';
+
+    btnMap?.classList.toggle('view-btn--active', !isHistory);
+    btnMap?.setAttribute('aria-pressed', String(!isHistory));
+    btnHistory?.classList.toggle('view-btn--active', isHistory);
+    btnHistory?.setAttribute('aria-pressed', String(isHistory));
+
+    // Mapa schovat/ukázat
+    if (mapWrapper) mapWrapper.style.display = isHistory ? 'none' : '';
+
+    if (isHistory) {
+        History.show();
+    } else {
+        History.hide();
+    }
 }
 
 // -------------------------------------------------------------------------
