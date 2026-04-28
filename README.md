@@ -11,22 +11,20 @@ Technici a vedoucí zkušebny chtějí vidět **bez osobní přítomnosti u stan
 
 ### Stav stanice (`StationStatus`)
 
-| Stav       | Barva LED  | Popis                                       |
-|------------|------------|---------------------------------------------|
-| `ONLINE`   | 🟢 zelená  | Stanice komunikuje, vše v pořádku           |
-| `DEGRADED` | 🟡 žlutá   | Stanice dostupná, ale část kanálů má problém |
-| `OFFLINE`  | 🔵 tmavá   | Stanice nedostupná / agent neběží           |
+| Stav          | Barva LED     | Popis                                           |
+|---------------|---------------|-------------------------------------------------|
+| `ONLINE`      | 🟢 zelená     | Stanice komunikuje, testy mohou běžet           |
+| `MAINTENANCE` | 🟡 žlutá      | Stanice plánovaně mimo provoz                   |
+| `OFFLINE`     | ⚫ tmavá šedá | Stanice nedostupná / agent neběží / timeout     |
 
 ### Stav kanálu (`ChannelStatus`)
 
-| Stav      | Popis                                     |
-|-----------|-------------------------------------------|
-| `RUNNING` | Test aktivně běží                         |
-| `IDLE`    | DUT vložen, test čeká na spuštění         |
-| `FAULT`   | Chyba testu — vyžaduje zásah             |
-| `PAUSED`  | Test pozastaven operátorem                |
-| `DONE`    | Test dokončen (splněn cílový počet cyklů) |
-| `EMPTY`   | Kanál prázdný                             |
+| Stav        | Barva LED     | Popis                                              |
+|-------------|---------------|-------------------------------------------------|
+| `RUNNING`   | 🟢 zelená     | Test aktivně běží, cykly přibývají                 |
+| `STOPPED`   | 🔘 šedá       | Test pozastaven nebo čeká na spuštění              |
+| `FAULT`     | 🔴 červená    | Chyba testu — vyžaduje fyzický zásah na stanici    |
+| `COMPLETED` | 🔵 modrá      | Test úspěšně dokončen (dosažen cílový počet cyklů) |
 
 ---
 
@@ -34,10 +32,10 @@ Technici a vedoucí zkušebny chtějí vidět **bez osobní přítomnosti u stan
 
 ```
 ╔══════════════════════════════════════════════════════════════╗
-║              ZKUŠEBNA — Stanicea zkusobna-st01..st10         ║
+║              ZKUŠEBNA — Stanice zkusobna-st01..st10          ║
 ║                                                              ║
 ║  ┌────────────────┐  ┌────────────────┐  ┌────────────────┐ ║
-║  │  st01 (4 kan.) │  │  st02 (4 kan.) │  │  st10 (2 kan.) │ ║
+║  │  st01 (2 kan.) │  │  st02 (3 kan.) │  │  st10 (1 kan.) │ ║
 ║  │  ┌──────────┐  │  │  ┌──────────┐  │  │  ┌──────────┐  │ ║
 ║  │  │  Agent   │  │  │  │  Agent   │  │  │  │  Agent   │  │ ║
 ║  │  │ (budouc) │  │  │  │ (budouc) │  │  │  │ (budouc) │  │ ║
@@ -72,44 +70,71 @@ Technici a vedoucí zkušebny chtějí vidět **bez osobní přítomnosti u stan
 
 ---
 
+## Funkce systému (dokončené fáze)
+
+### Fáze 1 & 2 — MVP (v1.0)
+- 10 stanic (`zkusobna-st01..st10`), každá 1–3 testovací kanály
+- Industriální dark theme — vanilla CSS, žádné frameworky
+- Karty stanic s LED indikátory a mini-tečkami kanálů
+- Drag & drop přemístění karet na mapě haly — pozice perzistentní v DB
+- Detail modal — kanály s progress bary, ETA, DUT jménem, projektem
+- Real-time WebSocket aktualizace (bez pollování)
+- Statistiky v headeru: ONLINE / PORUCHA / ÚDRŽBA / OFFLINE
+
+### Fáze 3 — Alerting & UX (v1.5)
+- Blikající titulek stránky při FAULT kanálu (viditelný i ve skryté záložce)
+- Push notifikace prohlížeče (Web Notifications API) při prvním FAULT
+- Badge „Hotovo" v headeru — počet kanálů ve stavu COMPLETED
+- Zámek poloh — tlačítko zabraňuje nechtěnému přetažení karet
+- Sledování testovacích běhů v DB (test_runs + test_run_events)
+- Záložka „Historie" v detailu stanice — přehled dokončených i probíhajících běhů
+
+### Fáze 4 — Globální pohled Historie (v2.0)
+- Přepínač pohledu v headeru: Mapa ↔ Historie (bez reload stránky)
+- Chronologická tabulka běhů ze všech 10 stanic
+- Probíhající běhy zvýrazněny a řazeny před dokončené
+- Filtr dle stanice, stránkování (50 záznamů/stránka, akumulativní)
+- Nový endpoint `GET /api/runs` s filtrem, limit a offset
+
+---
+
 ## Komponenty systému
 
 ### 1. `backend/simulation/` — simulátor stanic *(aktivní nyní)*
 - Generuje realistická stavová data pro 10 stanic
-- Každá stanice má 2–5 testovacích kanálů s DUT, progress a ETA
+- Každá stanice má 1–3 testovací kanály s DUT, progress a ETA
 - Implementuje `MQTTClientInterface` — swap za reálného agenta bez dotyku API
 
-### 2. `machine-agent` — reálný agent *(Fáze 5 — budoucnost)*
-- Daemon na stanici zkušebny (Python nebo jiný jazyk)
+### 2. Reálný MQTT agent *(Fáze 5 — budoucnost)*
+- Daemon na stanici zkušebny
 - Čte stav testu ze stanice (soubor / TCP socket / named pipe)
 - Publikuje `MQTTStatusPayload` na centrální server
 - Odesílá heartbeat každých 30 sekund
 
 ### 3. `backend/` — FastAPI server (Python 3.13)
 - Přijímá data od simulátoru / MQTT agenta
-- Ukládá historii přechodů do SQLite databáze
+- Ukládá historii přechodů a testovacích běhů do SQLite
 - Poskytuje REST API a **WebSocket** pro real-time push
 - Servíruje statický frontend
 
 ### 4. `frontend/` — webový dashboard (vanilla HTML/CSS/JS)
-- Karty stanic s LED indikátory
+- Pohled Mapa: karty stanic na mapě haly, drag & drop
+- Pohled Historie: tabulka všech testovacích běhů
 - Real-time aktualizace přes WebSocket
-- Drag & drop přemístění karet na mapě haly
-- Detail stanice — kanály s progress bary a ETA
 - Industriální dark theme, bez externích CSS frameworků
 
 ---
 
 ## Technologický stack
 
-| Komponenta        | Technologie              | Zdůvodnění                                      |
-|-------------------|--------------------------|-------------------------------------------------|
-| Backend           | **Python 3.13 / FastAPI**| Rychlý vývoj, async, Pydantic validace          |
-| Databáze (MVP)    | **SQLite / aiosqlite**   | Nulová instalace, WAL mode pro async přístup    |
-| Databáze (produkce) | **PostgreSQL**         | Škálovatelnost, lepší dotazy nad historií       |
-| Simulátor         | **Python (interní)**     | Swap za reálný MQTT agent bez dotyku API        |
-| Frontend          | **Vanilla HTML/CSS/JS**  | Žádné závislosti, snazší auditování, rychlé     |
-| Reverse proxy     | **nginx** (plánováno)    | HTTPS terminace, statický obsah                 |
+| Komponenta          | Technologie              | Zdůvodnění                                      |
+|---------------------|--------------------------|-------------------------------------------------|
+| Backend             | **Python 3.13 / FastAPI**| Rychlý vývoj, async, Pydantic validace          |
+| Databáze (MVP)      | **SQLite / aiosqlite**   | Nulová instalace, WAL mode pro async přístup    |
+| Databáze (produkce) | **PostgreSQL** (plán)    | Škálovatelnost, lepší dotazy nad historií       |
+| Simulátor           | **Python (interní)**     | Swap za reálný MQTT agent bez dotyku API        |
+| Frontend            | **Vanilla HTML/CSS/JS**  | Žádné závislosti, snazší auditování, rychlé     |
+| Reverse proxy       | **nginx** (plánováno)    | HTTPS terminace, statický obsah                 |
 
 ---
 
@@ -119,7 +144,7 @@ Technici a vedoucí zkušebny chtějí vidět **bez osobní přítomnosti u stan
 2. **Žádná citlivá data** v kódu — konfigurace přes ENV proměnné
 3. **UI nikdy nezobrazí stack trace** — přívětivé chybové hlášky
 4. **Každá chyba je zalogována** s kontextem na serveru
-5. Autentizace plánována v Fázi 4 (JWT + nginx HTTPS)
+5. Autentizace plánována v Fázi 6 (JWT + nginx HTTPS)
 
 ---
 
@@ -127,46 +152,21 @@ Technici a vedoucí zkušebny chtějí vidět **bez osobní přítomnosti u stan
 
 ```
 machine_control_vizual/
-├── machine-agent/          # Rust: agent na PLC stanicích
-│   ├── src/
-│   │   ├── main.rs
-│   │   ├── config.rs       # Konfigurace agenta (IP brokeru, ID stroje...)
-│   │   ├── state_reader.rs # Čtení stavu řídicí aplikace
-│   │   ├── mqtt_client.rs  # MQTT publish logika
-│   │   └── service.rs      # Windows Service wrapper
-│   └── Cargo.toml
-│
-├── machine-server/         # Rust: backend server
-│   ├── src/
-│   │   ├── main.rs
-│   │   ├── config.rs
-│   │   ├── mqtt_subscriber.rs
-│   │   ├── db/             # SQLx migrace a dotazy
-│   │   ├── api/            # Axum handlery (REST + WS)
-│   │   └── watchdog.rs     # Detekce OFFLINE strojů
-│   └── Cargo.toml
-│
-├── machine-dashboard/      # Web frontend
-│   ├── index.html
-## Struktura repozitáře
-
-```
-machine_control_vizual/
 ├── backend/
-│   ├── core/           # Doménové modely, stavové automaty, schémata
-│   ├── simulation/     # Simulátor stanic a kanálů
-│   ├── mqtt/           # MQTTClientInterface (kontrakt pro swap za reálný klient)
-│   ├── db/             # Databázová vrstva (repository pattern)
-│   ├── api/            # REST endpointy + WebSocket
+│   ├── core/              # Doménové modely, schémata, run_tracker
+│   ├── simulation/        # Simulátor stanic a kanálů
+│   ├── mqtt/              # MQTTClientInterface (kontrakt pro swap)
+│   ├── db/                # database.py, repository.py, run_repository.py
+│   ├── api/               # machines.py (REST), websocket.py
 │   ├── config.py
 │   └── main.py
 ├── frontend/
 │   ├── index.html
-│   ├── css/            # variables.css, layout.css, components.css
-│   └── js/             # api.js, state.js, components.js, dashboard.js
+│   ├── css/               # variables.css, layout.css, components.css
+│   └── js/                # api.js, state.js, components.js, history.js, dashboard.js
 ├── tests/
-│   ├── unit/
-│   └── integration/
+│   ├── unit/              # modely, simulátor, MQTT interface, run_tracker
+│   └── integration/       # API endpointy (101 testů)
 ├── docs/
 │   └── ARCHITECTURE.md
 ├── requirements.txt
@@ -191,7 +191,7 @@ machine_control_vizual/
 # 4. Otevři dashboard
 # http://localhost:8000
 
-# Testy
+# Spuštění testů
 .\.venv\Scripts\pytest tests/ -v
 ```
 

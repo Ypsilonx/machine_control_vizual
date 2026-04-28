@@ -1,163 +1,155 @@
 # ROADMAP — MachineViz
 
-> Plán vývoje rozdělen do fází. Každá fáze je samostatně funkční celek — nepotřebuješ mít hotové vše najednou.
+> Plan vyvoje rozdeleny do fazi. Kazda faze je samostatne funkcni celek.
 >
-> **Stack:** Python 3.13 / FastAPI / aiosqlite / Pydantic v2 — simulátor místo reálného MQTT agenta dokud není hardware.
+> **Aktualni stack:** Python 3.13 / FastAPI / aiosqlite / Pydantic v2
+> **Simulator** nahradi realny MQTT agent ve Fazi 5.
 
 ---
 
-## ✅ Fáze 1 — MVP Backend (DOKONČENO)
+## Faze 1 — MVP Backend (DOKONCENO, duben 2026)
 
-**Cíl:** Plně funkční backend — doménový model, databáze, REST API, WebSocket, simulátor, testy.
+**Cil:** Plne funkcni backend — domenovy model, databaze, REST API, WebSocket, simulator, testy.
 
-### Dokončeno (duben 2026)
+### Domenovy model (backend/core/)
+- [x] StationStatus: ONLINE | OFFLINE | MAINTENANCE
+- [x] ChannelStatus: RUNNING | STOPPED | FAULT | COMPLETED
+- [x] Schemata MQTTStatusPayload (station_status + channels[]) a MQTTHeartbeatPayload
+- [x] MQTTClientInterface — kontrakt pro swap simulator vs realny MQTT klient
 
-#### Doménový model (`backend/core/`)
-- [x] `StationStatus`: `ONLINE` | `DEGRADED` | `OFFLINE` — stav celé stanice
-- [x] `ChannelStatus`: `RUNNING` | `IDLE` | `FAULT` | `PAUSED` | `DONE` | `EMPTY` — stav jednoho kanálu
-- [x] `TestChannel`: model kanálu s `dut_name`, `project_number`, `cycle_count`, `cycle_target`, `progress_pct`, `eta_seconds`
-- [x] Stavové automaty `STATION_TRANSITIONS` a `CHANNEL_TRANSITIONS`
-- [x] Schémata `MQTTStatusPayload` (station_status + channels[]) a `MQTTHeartbeatPayload`
+### Databaze (backend/db/)
+- [x] Tabulky: machines, machine_current, machine_states, test_channels
+- [x] Repository pattern — MachineRepository, StateRepository
+- [x] WAL mode, aiosqlite, migrace pri startu
 
-#### Databáze (`backend/db/`)
-- [x] Tabulky: `machines`, `machine_current` (s `channels_json`), `machine_history`, `test_channels`
-- [x] Repository pattern — `MachineRepository` + `HistoryRepository`
-- [x] WAL mode, aiosqlite, migrace při startu
+### Simulator (backend/simulation/)
+- [x] 10 stanic: zkusobna-st01 az zkusobna-st10, kazda 1-3 kanaly
+- [x] ChannelSim — simuluje pribeh testu (cykly, progress, ETA)
+- [x] MachineSimulator — implementuje MQTTClientInterface, async tick smycka
 
-#### Simulátor (`backend/simulation/`)
-- [x] 10 stanic: `zkusobna-st01` .. `zkusobna-st10`
-- [x] `ChannelSim` — simuluje průběh testu (cykly, progress, ETA)
-- [x] `MachineSim` — orchestruje N kanálů per stanice, tick-based update
-- [x] `MachineSimulator` — implementuje `MQTTClientInterface`, async smyčka
+### API (backend/api/)
+- [x] GET /api/machines — seznam stanic s kanaly
+- [x] GET /api/machines/{id}/history — historie prechodu stavu
+- [x] PATCH /api/machines/{id}/position — ulozeni pozice na mape (drag and drop)
+- [x] WebSocket /ws — real-time push (station_status + channels[])
 
-#### API (`backend/api/`)
-- [x] `GET /api/machines` — seznam stanic s kanály
-- [x] `GET /api/machines/{id}/history` — historie přechodů
-- [x] `PUT /api/machines/{id}/position` — uložení pozice na mapě
-- [x] `WebSocket /ws` — real-time push (station_status + channels[])
-
-#### Testy
-- [x] 84 testů — 100 % průchod
-- [x] Unit: modely, simulátor, MQTT interface
-- [x] Integrační: všechny API endpointy (happy path + error cases)
+### Testy
+- [x] 84 testu — 100% pruchod
+- [x] Unit: modely, simulator, MQTT interface
+- [x] Integracni: API endpointy (happy path + error cases)
 
 ---
 
-## ✅ Fáze 2 — MVP Frontend (DOKONČENO)
+## Faze 2 — MVP Frontend (DOKONCENO, duben 2026)
 
-**Cíl:** Dashboard zobrazující nový doménový model — stanice + kanály v reálném čase.
+**Cil:** Dashboard zobrazujici stanice a kanaly v realnem case na mape haly.
 
-### Dokončeno (duben 2026)
-
-#### `frontend/js/state.js`
-- [x] Nový typedef `MachineData` s `station_status` a `channels[]`
-- [x] `applyStatusUpdate()` čte `wsPayload.station_status` (ne `status`)
-- [x] `DEFAULT_POSITIONS` aktualizovány pro `zkusobna-st01..st10`
-- [x] `getStateCounts()` počítá FAULT z kanálů (stanice s FAULT kanálem = FAULT v statistice)
-- [x] `loadSnapshot()` normalizuje `state` → `station_status` (REST API vrací `state` z DB sloupce)
-
-#### `frontend/js/components.js`
-- [x] LED mapování pro stavy stanic: `ONLINE` | `OFFLINE` | `MAINTENANCE`
-- [x] Kanálové mini-indikátory na kartě — tečka + název DUT + progress bar per kanál
-- [x] Odstraněno `program_name` (v novém modelu neexistuje)
-- [x] Nová funkce `showDetailModal()` — detail stanice s plnou tabulkou kanálů
-- [x] Třída `has-fault` na kartě při FAULT kanálu (červený border bez změny station_status LED)
-
-#### `frontend/js/dashboard.js`
-- [x] Kliknutí na kartu otevře detail modal pro všechny stanice (nejen FAULT)
-- [x] Header statistiky aktualizovány na nová ID: `stat-online`, `stat-fault`, `stat-maintenance`, `stat-offline`
-- [x] `_onStatusUpdate` správně předává `station_status` a `channels[]` z WS payloadu
-
-#### `frontend/css/`
-- [x] Nová proměnná `--state-online`, `--glow-online`, kanálové barvy (`--channel-*`)
-- [x] Výška karty zvětšena `90px → 150px` pro zobrazení kanálů
-- [x] Nové třídy: `led--online`, `has-fault`, `.channel-dot`, `.channel-row`, `.channel-progress`
-- [x] Plný design detailního modalu: `.modal--detail`, `.channel-table`, `.channel-badge`, `.progress-cell`
-- [x] Header stats: 5 badges (RUNNING/STOPPED/...) → 4 badges (ONLINE/FAULT/MAINTENANCE/OFFLINE)
+- [x] Industrialni dark theme — vanilla CSS, zadne frameworky
+- [x] Karty stanic s LED indikatory a mini-teckami kanalu
+- [x] Drag and drop premisteni karet na mape haly + persistentni pozice
+- [x] Detail modal — zalozky Detail / Historie, tabulka kanalu s progress bary a ETA
+- [x] Real-time WebSocket aktualizace (state.js, api.js)
+- [x] Statistiky v headeru: ONLINE / PORUCHA / UDRZBA / OFFLINE
 
 ---
 
-## Fáze 3 — Alerting a notifikace
+## Faze 3 — Alerting a UX (DOKONCENO, duben 2026)
 
-**Cíl:** Systém aktivně upozorní na poruchu i bez otevřeného dashboardu.
+**Cil:** System aktivne upozorni na poruchu i bez neustaeleho sledovani dashboardu.
 
-### Úkoly
-- [ ] Email notifikace při přechodu kanálu do `FAULT`
-- [ ] Webhook (Teams / Slack) pro týmové notifikace
-- [ ] Konfigurovatelné prahy: kolik minut ve stavu FAULT před alertem
-- [ ] Tiché hodiny (noční směna vs. denní směna)
-- [ ] Potvrzení alarmu z dashboardu (acknowledge)
+- [x] Blikajici titulek stranky pri FAULT kanalu (viditelny v zalozce prohlizece)
+- [x] Push notifikace prohlizece (Web Notifications API) pri prvnim vyskytu FAULT
+- [x] Badge Hotovo v headeru — pocet kanalu ve stavu COMPLETED (modra)
+- [x] Zamek poloh — tlacitko v headeru zaranuje nechtanemu pretazeni karet
+- [x] Sledovani testovacich behu — tabulky test_runs + test_run_events v DB
+- [x] RunRepository — CRUD nad behy; RunTracker — cista detekce prechodu
+- [x] GET /api/machines/{id}/channels/{ch}/runs — historie behu per kanal
+- [x] Zalozka Historie v detailu stanice — prehled ukoncenych i probihajicich behu
+- [x] 96 testu — 100% pruchod (+ 12 unit testu RunTracker)
 
 ---
 
-## Fáze 4 — Autentizace a přístup
+## Faze 4 — Globalni pohled Historie (DOKONCENO, duben 2026)
 
-**Cíl:** Dashboard za přihlášením, role admin/read-only.
+**Cil:** Celostrankoby prehled testovacich behu ze vsech stanic bez nutnosti otevirat detail kazde stanice.
 
-### Úkoly
+- [x] Prepinac pohledu v headeru — Mapa vs Historie (bez reload stranky)
+- [x] Pohled Historie — chronologicka tabulka behu ze vsech 10 stanic
+- [x] Probiehajici behy zvyrazneny a razeny pred ukoncene
+- [x] Filtr dle stanice — dropdown pro zobrazeni jedne nebo vsech stanic
+- [x] Strankovani — tlacitko Nacist dalsi (50 zaznamu/stranka, akumulativni)
+- [x] GET /api/runs — novy endpoint s filtrem machine_id, limit, offset
+- [x] history.js — novy frontend modul (lazy init, XSS-safe renderovani)
+- [x] 101 testu — 100% pruchod (+ 5 integracnich testu pro /api/runs)
+
+---
+
+## Faze 5 — Realny MQTT agent
+
+**Cil:** Nahradit simulator realnym agentem bezicim na stanici zkusobny.
+
+### Ukoly
+- [ ] Rozhodnout o zpusobu cteni stavu ze stanice: JSON soubor / TCP socket / named pipe
+- [ ] Napsat agenta — publikuje MQTTStatusPayload na topic machines/{id}/status
+- [ ] Heartbeat kazde 30 s — topic machines/{id}/heartbeat
+- [ ] Automaticky reconnect MQTT klienta
+- [ ] Watchdog na serveru: bez heartbeatu >90 s -> OFFLINE
+- [ ] Swap simulatoru za realny MQTT klient (viz MQTTClientInterface)
+
+---
+
+## Faze 6 — Autentizace a pristup
+
+**Cil:** Dashboard za prihlasenim, role admin/read-only.
+
+### Ukoly
 - [ ] JWT autentizace — login endpoint, token middleware
-- [ ] Role: `admin` (zápis pozic, konfigurace), `viewer` (jen čtení)
-- [ ] Audit log přihlášení
-- [ ] HTTPS (nginx reverse proxy, certifikát)
+- [ ] Role: admin (zapis pozic, konfigurace), viewer (jen cteni)
+- [ ] Audit log prihlaseni
+- [ ] HTTPS (nginx reverse proxy, certifikat)
 
 ---
 
-## Fáze 5 — Reálný MQTT agent
+## Faze 7 — Rozsirena diagnostika
 
-**Cíl:** Nahradit simulátor reálným agentem běžícím na stanici zkušebny.
+**Cil:** System pomaha reportovat a analyzovat vysledky testu.
 
-### Úkoly
-- [ ] Rozhodnout o způsobu čtení stavu testu ze stanice (soubor / TCP socket / named pipe)
-- [ ] Napsat agenta — publikuje `MQTTStatusPayload` na topic `machines/{id}/status`
-- [ ] Heartbeat každých 30 s — topic `machines/{id}/heartbeat`
-- [ ] Automatický reconnect
-- [ ] Watchdog na serveru: bez heartbeatu >90 s → `OFFLINE`
-- [ ] Swap simulátoru za reálný MQTT klient (viz `MQTTClientInterface`)
+### Ukoly
+- [ ] Graf prubenu testu (cykly v case)
+- [ ] Export vysledku do CSV / Excel
+- [ ] Konfigurace stanic pres UI (pocet kanalu, cilove cykly)
+- [ ] Mobilni / tabletovy pohled (responsivni layout)
 
 ---
 
-## Fáze 6 — Rozšířená diagnostika
+## Faze 8 — Provozni vyspelost
 
-**Cíl:** Systém pomáhá reportovat a analyzovat výsledky testů.
+**Cil:** System je produkne robustni a nasaditelny.
 
-### Úkoly
-- [ ] Graf průběhu testu (cykly v čase) — Chart.js nebo D3
-- [ ] Export výsledků do CSV / Excel
-- [ ] Konfigurace stanic přes UI (počet kanálů, cílové cykly)
-- [ ] Mobilní pohled (responzivní layout pro tablet)
-- [ ] Podpora více závodů / lokalit
-
----
-
-## Fáze 7 — Provozní vyspělost
-
-**Cíl:** Systém je produkčně robustní.
-
-### Úkoly
-- [ ] Přechod z SQLite na PostgreSQL (migrace dat)
-- [ ] Zálohování databáze (automatizovaný skript)
+### Ukoly
+- [ ] Prechod z SQLite na PostgreSQL
 - [ ] Docker Compose deployment (server + nginx)
-- [ ] Dokumentace pro administrátory a uživatele
-- [ ] Penetrační test / bezpečnostní audit
+- [ ] Zalohovani databaze (automatizovany skript)
+- [ ] Penetracni test / bezpecnostni audit
+- [ ] Dokumentace pro administratory a uzivatele
 
 ---
 
-## Technický dluh & backlog
+## Technic dluh & backlog
 
-- MQTT přes TLS (mTLS mezi agenty a brokerem)
-- OPC-UA podpora (přímé čtení z řídicí jednotky)
-- Multi-tenant (více závodů v jedné instalaci)
-- Grafana integrace jako alternativní vizualizace
+- MQTT pres TLS (mTLS mezi agenty a brokerem)
+- OPC-UA podpora (prime cteni z ridici jednotky)
+- Multi-tenant (vice zavodu v jedne instalaci)
 
 ---
 
-## Verzování
+## Verzovani
 
-| Verze | Obsah                        |
-|-------|------------------------------|
-| v0.1  | Fáze 0 — PoC                 |
-| v1.0  | Fáze 1 — MVP interní         |
-| v1.5  | Fáze 2 — Office přístup      |
-| v2.0  | Fáze 3 — Alerting            |
-| v3.0  | Fáze 4 — Rozšířená diagnostika |
-| v4.0  | Fáze 5 — Produkční vyspělost |
+| Verze | Obsah                                         | Stav       |
+|-------|-----------------------------------------------|------------|
+| v1.0  | Faze 1+2 — MVP backend + frontend            | Vydano     |
+| v1.5  | Faze 3 — Alerting, test runs, UX             | Vydano     |
+| v2.0  | Faze 4 — Globalni pohled Historie            | Vydano     |
+| v2.5  | Faze 5 — Realny MQTT agent                   | Planovano  |
+| v3.0  | Faze 6 — Autentizace                         | Planovano  |
+| v4.0  | Faze 7+8 — Diagnostika + provozni vyspelost  | Planovano  |

@@ -94,23 +94,21 @@ machines/zkusobna-st10/status
 ## 3. Doménový model — stavové hodnoty
 
 ### `StationStatus` — stav celé stanice
-| Hodnota    | Popis                                            |
-|------------|--------------------------------------------------|
-| `ONLINE`   | Stanice běží, komunikace OK                      |
-| `DEGRADED` | Stanice dostupná, ale má problém (část kanálů)   |
-| `OFFLINE`  | Stanice nedostupná / agent neběží / timeout      |
+| Hodnota       | Popis                                                 |
+|---------------|-------------------------------------------------------|
+| `ONLINE`      | Stanice komunikuje, testy mohou běžet                 |
+| `OFFLINE`     | Stanice nedostupná — agent neběží nebo watchdog timeout |
+| `MAINTENANCE` | Stanice plánovaně mimo provoz                         |
 
-Přechody: `OFFLINE ↔ ONLINE`, `ONLINE ↔ DEGRADED`, `DEGRADED ↔ OFFLINE`
+Přechody: `OFFLINE ↔ ONLINE ↔ MAINTENANCE`
 
 ### `ChannelStatus` — stav jednoho testovacího kanálu
-| Hodnota   | Popis                                         |
-|-----------|-----------------------------------------------|
-| `RUNNING` | Test aktivně běží                             |
-| `IDLE`    | Kanál čeká (DUT vložen, test nezahájen)       |
-| `FAULT`   | Chyba testu, vyžaduje zásah                   |
-| `PAUSED`  | Test pozastaven operátorem                    |
-| `DONE`    | Test dokončen (splněn `cycle_target`)         |
-| `EMPTY`   | Kanál prázdný, žádný DUT                      |
+| Hodnota     | Popis                                                   |
+|-------------|----------------------------------------------------------|
+| `RUNNING`   | Test aktivně běží, cykly přibývají                      |
+| `STOPPED`   | Test pozastaven nebo čeká na spuštění                   |
+| `FAULT`     | Chyba testu — vyžaduje fyzický zásah na stanici         |
+| `COMPLETED` | Test úspěšně dokončen (dosažen `cycle_target`)          |
 
 ---
 
@@ -136,24 +134,52 @@ CREATE TABLE machine_current (
     state        TEXT NOT NULL,       -- StationStatus hodnota
     note         TEXT,
     state_since  TEXT NOT NULL,       -- ISO 8601 UTC
-    last_seen    TEXT NOT NULL,       -- ISO 8601 UTC
-    channels_json TEXT               -- JSON array aktuálních TestChannel
+    last_seen    TEXT NOT NULL        -- ISO 8601 UTC
 );
 ```
 
-### Tabulka `machine_history`
+### Tabulka `machine_states` *(historie přechodů stavů)*
 ```sql
-CREATE TABLE machine_history (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    machine_id   TEXT NOT NULL REFERENCES machines(id),
-    state        TEXT NOT NULL,
-    note         TEXT,
-    state_since  TEXT NOT NULL,
-    recorded_at  TEXT NOT NULL,
-    channels_json TEXT               -- snapshot kanálů při přechodu stavu
+CREATE TABLE machine_states (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id    TEXT NOT NULL REFERENCES machines(id),
+    state         TEXT NOT NULL,
+    note          TEXT,
+    channels_json TEXT,               -- JSON snapshot kanálů při přechodu
+    recorded_at   TEXT NOT NULL
 );
-CREATE INDEX idx_history_machine_id ON machine_history(machine_id);
-CREATE INDEX idx_history_recorded_at ON machine_history(recorded_at);
+CREATE INDEX idx_states_machine_id  ON machine_states(machine_id);
+CREATE INDEX idx_states_recorded_at ON machine_states(recorded_at);
+```
+
+### Tabulka `test_runs` *(každý testovací běh na kanálu)*
+```sql
+CREATE TABLE test_runs (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id           TEXT NOT NULL REFERENCES machines(id),
+    channel_id           TEXT NOT NULL,
+    project_number       TEXT,
+    dut_name             TEXT,
+    started_at           TEXT NOT NULL,
+    ended_at             TEXT,
+    final_status         TEXT,                 -- ChannelStatus při ukončení
+    duration_running_s   REAL NOT NULL DEFAULT 0,
+    duration_stopped_s   REAL NOT NULL DEFAULT 0,
+    duration_fault_s     REAL NOT NULL DEFAULT 0,
+    cycle_count_start    INTEGER NOT NULL DEFAULT 0,
+    cycle_count_end      INTEGER
+);
+```
+
+### Tabulka `test_run_events` *(přechody stavů uvnitř běhu)*
+```sql
+CREATE TABLE test_run_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id     INTEGER NOT NULL REFERENCES test_runs(id),
+    status     TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at   TEXT
+);
 ```
 
 ### Tabulka `test_channels`
@@ -179,16 +205,25 @@ CREATE TABLE test_channels (
 ## 5. REST API endpoints *(aktuální)*
 
 ### Stanice
-| Method | Endpoint                               | Popis                                          |
-|--------|----------------------------------------|------------------------------------------------|
-| GET    | `/api/machines`                        | Seznam stanic s aktuálním stavem + kanály      |
-| GET    | `/api/machines/{id}/history`           | Historie přechodů stavů (parametr `limit`)     |
-| PUT    | `/api/machines/{id}/position`          | Aktualizace pozice na mapě (drag & drop)       |
+| Method | Endpoint                                        | Popis                                             |
+|--------|-------------------------------------------------|---------------------------------------------------|
+| GET    | `/api/machines`                                 | Seznam stanic s aktuálním stavem + kanály         |
+| GET    | `/api/machines/{id}/history`                    | Historie přechodů stavů stanice (`limit`)         |
+| PATCH  | `/api/machines/{id}/position`                   | Uložení pozice na mapě — drag & drop              |
+| GET    | `/api/machines/{id}/channels/{ch}/runs`         | Historie testovacích běhů pro kanál               |
+| GET    | `/api/runs`                                     | Globální přehled běhů — všechny stanice, filtr    |
+
+### Parametry `GET /api/runs`
+| Parametr     | Typ    | Výchozí | Popis                                  |
+|--------------|--------|---------|----------------------------------------|
+| `machine_id` | string | —       | Filtrovat na konkrétní stanici         |
+| `limit`      | int    | 50      | Počet záznamů na stránku               |
+| `offset`     | int    | 0       | Přeskočit prvních N záznamů            |
 
 ### WebSocket
-| Endpoint | Popis                                                      |
-|----------|------------------------------------------------------------|
-| `ws://host/ws` | Push notifikace při každé změně stavu stanice    |
+| Endpoint       | Popis                                               |
+|----------------|-----------------------------------------------------|
+| `ws://host/ws` | Push notifikace při každé změně stavu stanice       |
 
 ### Příklad WebSocket zprávy (server → klient)
 ```json
@@ -236,28 +271,6 @@ CREATE TABLE test_channels (
 }
 ```
 
----
-| GET    | `/api/v1/machines/{id}`           | Detail jednoho stroje              |
-| GET    | `/api/v1/machines/{id}/history`   | Historie stavů (s paginací)        |
-| POST   | `/api/v1/machines`                | Přidat nový stroj (admin)          |
-| PATCH  | `/api/v1/machines/{id}`           | Upravit metadata stroje (admin)    |
-
-### WebSocket
-| Endpoint          | Popis                                          |
-|-------------------|------------------------------------------------|
-| `ws://host/ws`    | Push notifikace při každé změně stavu stroje   |
-
-### Příklad WebSocket zprávy (server → klient)
-```json
-{
-  "event": "state_changed",
-  "machine_id": "linkaA-pc01",
-  "display_name": "Linka A - Stanice 1",
-  "state": "FAULT",
-  "previous_state": "RUNNING",
-  "state_since": "2026-04-15T09:47:22Z"
-}
-```
 
 ---
 
@@ -278,17 +291,24 @@ PORT             = 8000
 
 ### Stanice (`StationStatus`)
 ```
-OFFLINE ←→ ONLINE ←→ DEGRADED ←→ OFFLINE
+OFFLINE ←→ ONLINE ←→ MAINTENANCE
 ```
 
 ### Kanál (`ChannelStatus`)
 ```
-EMPTY → IDLE → RUNNING → DONE
-              ↓
-            FAULT → IDLE
-              ↓
-            PAUSED → RUNNING
+STOPPED → RUNNING → COMPLETED
+             ↓
+           FAULT
+             ↓
+          STOPPED (po zásahu operátora)
 ```
+
+### Logika sledování testovacích běhů (`backend/core/run_tracker.py`)
+- Nový RUNNING s project_number → otevře se nový `test_run`
+- Přechod RUNNING → STOPPED / FAULT → zaznamená event, běh zůstane otevřený
+- Přechod do COMPLETED → uzavře běh s `final_status = COMPLETED`
+- Změna `project_number` → uzavře starý běh, otevře nový
+- OFFLINE → běh zůstane otevřený (neuzavírá se automaticky)
 
 ---
 
@@ -330,29 +350,44 @@ Simulator (tick)          Backend (main.py)       Database         Dashboard (Br
 ```
 machine_control_vizual/
 ├── backend/
-│   ├── core/           # Doménové modely, stavové automaty, schémata
-│   │   ├── models.py   # StationStatus, ChannelStatus, TestChannel
-│   │   └── schemas.py  # MQTTStatusPayload, MQTTHeartbeatPayload
-│   ├── simulation/     # Simulátor (swap za MQTT klient bez dotyku API)
+│   ├── core/
+│   │   ├── models.py        # StationStatus, ChannelStatus, TestChannel
+│   │   ├── schemas.py       # MQTTStatusPayload, MQTTHeartbeatPayload
+│   │   └── run_tracker.py   # Čistá logika detekce přechodů běhů (bez I/O)
+│   ├── simulation/
 │   │   ├── machine_sim.py   # ChannelSim + MachineSim
 │   │   └── simulator.py     # MachineSimulator (MQTTClientInterface)
 │   ├── mqtt/
 │   │   └── interface.py     # MQTTClientInterface — kontrakt pro swap
-│   ├── db/             # Databázová vrstva
-│   │   ├── database.py      # Inicializace, migrace
-│   │   └── repository.py    # MachineRepository, HistoryRepository
+│   ├── db/
+│   │   ├── database.py      # Inicializace, migrace, 6 tabulek
+│   │   ├── repository.py    # MachineRepository, StateRepository
+│   │   └── run_repository.py # RunRepository — CRUD nad test_runs/events
 │   ├── api/
-│   │   ├── machines.py      # REST endpointy
+│   │   ├── machines.py      # REST endpointy (+ GET /api/runs)
 │   │   └── websocket.py     # WebSocket správce + endpoint
 │   ├── config.py
-│   └── main.py         # Kompozice, lifespan, startup
+│   └── main.py              # Kompozice, lifespan, startup
 ├── frontend/
 │   ├── index.html
-│   ├── css/            # variables.css, layout.css, components.css
-│   └── js/             # api.js, state.js, components.js, dashboard.js
+│   ├── css/
+│   │   ├── variables.css    # CSS custom properties (barvy, rozměry)
+│   │   ├── layout.css       # Header, mapa, modal, history-view
+│   │   └── components.css   # Karty stanic, kanálové indikátory
+│   └── js/
+│       ├── api.js           # WebSocket + REST volání (jediný síťový modul)
+│       ├── state.js         # In-memory stav stanic, normalizace dat
+│       ├── components.js    # DOM: karty, modal, záložky, história kanálu
+│       ├── history.js       # Pohled Historie — lazy load, filtr, stránkování
+│       └── dashboard.js     # Inicializace, drag & drop, přepínání pohledů
 ├── tests/
-│   ├── unit/           # test_core_models.py, test_simulator.py, test_mqtt_interface.py
-│   └── integration/    # test_api_machines.py
+│   ├── unit/
+│   │   ├── test_core_models.py
+│   │   ├── test_simulator.py
+│   │   ├── test_mqtt_interface.py
+│   │   └── test_run_tracker.py
+│   └── integration/
+│       └── test_api_machines.py
 └── docs/
     └── ARCHITECTURE.md
 ```
