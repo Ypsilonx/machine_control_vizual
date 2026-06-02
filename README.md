@@ -178,21 +178,40 @@ machine_control_vizual/
 
 ## Rychlý start
 
+### Varianta A — UV (doporučeno)
+
 ```powershell
-# 1. Aktivace virtuálního prostředí
+# 1. Synchronizace prostředí (vytvoří .venv a nainstaluje závislosti)
+uv sync --extra dev
+
+# 2. Spuštění vývojového serveru
+uv run uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
+
+# 3. Otevři dashboard
+# http://localhost:8000
+
+# Spuštění testů
+uv run pytest tests/ -v
+```
+
+### Varianta B — pip (alternativa bez UV)
+
+```powershell
+# 1. Vytvoření a aktivace virtuálního prostředí
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
 # 2. Instalace závislostí
-.\.venv\Scripts\pip install -r requirements.txt
+pip install -r requirements.txt
 
 # 3. Spuštění vývojového serveru
-.\.venv\Scripts\uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
 
 # 4. Otevři dashboard
 # http://localhost:8000
 
 # Spuštění testů
-.\.venv\Scripts\pytest tests/ -v
+pytest tests/ -v
 ```
 
 ---
